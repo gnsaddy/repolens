@@ -2,7 +2,7 @@
 
 # RepoLens AI
 
-**Version v0.2.4.** Usable and tested, but early: expect rough edges and changes between releases. Releases are listed in the [changelog](changelog/README.md). The running version is shown in the app's sidebar and on the sign-in page, and returned by `/healthz`.
+**Version v0.2.5.** Usable and tested, but early: expect rough edges and changes between releases. Releases are listed in the [changelog](changelog/README.md). The running version is shown in the app's sidebar and on the sign-in page, and returned by `/healthz`.
 
 **Ask your code and documents, find the root cause of a bug, and keep the docs honest.** Point RepoLens at your repositories and documents (README files, Confluence, Jira, Slack, Notion, Google Docs or SharePoint). Answers cite their sources, an investigation ranks likely causes with the code and commits behind each, and wiki pages are flagged when the code they describe changes. It runs on your own machine and needs no language model; connect your own to get better wording, drafts and reviews.
 
@@ -59,6 +59,7 @@ Everything left of the model router runs on your own machine without calling any
 * **Investigations** from a bug report, a CI log or a Jira ticket: ranked causes with cited code, commits and pull requests, an error-against-code reading (KeyError, None, index, divide-by-zero), human review, and reports you approve before they reach Jira.
 * **Agent** (off until an admin turns it on): investigates failed CI runs, reviews new pull requests (needs a model), drafts updates for stale wiki pages, and answers `/repolens review` or `/repolens ask <question>` in a pull request comment. It writes to GitHub only when an admin approves a drafted comment from the Inbox. It has daily limits, a pause and a token budget. So far it has not been tested with GitHub delivering to a public address.
 * **Jira**: read tickets and comments in the app, run an analysis of what was tried and what is unknown, then investigate with those signals.
+* **Local models**: run Gemma, Llama, Qwen or another model with Ollama, LM Studio or any OpenAI compatible server; no key needed, and testing warns when the server cuts long prompts ([details](docs/features.md#local-models-ollama-lm-studio-and-others)).
 * **Models and routing**: connect several models and providers, test each, and give each a tier. Plain tasks go to cheaper models, hard ones to stronger models, with fallback and one-step escalation.
 * **Answer memory**: earlier answers to similar questions are shown first and reused when the sources have not changed.
 * **DeepMind Wiki**: search by meaning, edit pages in place, a per-repository code atlas, and an at-a-glance card (kind, owner, warnings, commands) for every page.
@@ -85,7 +86,7 @@ curl -O https://raw.githubusercontent.com/gnsaddy/repolens/main/docker-compose.r
 docker compose -f docker-compose.release.yml up -d      # web http://localhost:8080 , API docs http://localhost:8000/docs
 ```
 
-Open http://localhost:8080 and create a workspace (the first user is the admin). It runs in development mode with nothing to configure; for anything shared, set `REPOLENS_ENV=prod` and the secrets from `.env.example` first. `REPOLENS_VERSION=0.2.4` in the environment picks another release.
+Open http://localhost:8080 and create a workspace (the first user is the admin). It runs in development mode with nothing to configure; for anything shared, set `REPOLENS_ENV=prod` and the secrets from `.env.example` first. `REPOLENS_VERSION=0.2.5` in the environment picks another release.
 
 From a clone, without Docker (Python 3.11+ and Node 20+): `./run-local.sh` installs what it needs, starts the API and the web UI on SQLite at http://127.0.0.1:5173, and `./run-local.sh stop` ends it. To build the images yourself: `cp .env.example .env && docker compose up --build`.
 
@@ -116,7 +117,7 @@ Tests: `pytest` (SQLite) and `REPOLENS_TEST_DATABASE_URL=postgresql+psycopg://..
 * HTTPS and GitOps: `docs/operations.md` explains how to attach a certificate (your own, or automatic with cert-manager or Caddy) and how to deploy with Argo CD (`deploy/argocd`, `deploy/overlays`).
 * Backups: a nightly `CronJob` dumps PostgreSQL to its own volume; `docs/operations.md` has the restore steps, the secrets you must keep, and `make backup` / `make restore` for Compose.
 * CI (`.github/workflows/ci.yml`): lint, mypy, tests on SQLite and pgvector, migrations, frontend lint/type/test/build,
-  image builds, Trivy scan. CD (`cd.yml`): after CI passes on `main` (and for a `v*.*.*` tag or manual run on a commit that passed CI), pushes images to GHCR tagged with the app version (and tags the commit `v<version>` the first time, never moving an existing tag) (`0.2.4` until the number changes) (free for public images; see `docs/operations.md`) and, only if the repository variable `DEPLOY_MODE=kubectl` is set, rolls out to a cluster (approval via the
+  image builds, Trivy scan. CD (`cd.yml`): after CI passes on `main` (and for a `v*.*.*` tag or manual run on a commit that passed CI), pushes images to GHCR tagged with the app version (and tags the commit `v<version>` the first time, never moving an existing tag) (`0.2.5` until the number changes) (free for public images; see `docs/operations.md`) and, only if the repository variable `DEPLOY_MODE=kubectl` is set, rolls out to a cluster (approval via the
   `production` environment; needs the `KUBECONFIG_B64` secret).
 
 ## License

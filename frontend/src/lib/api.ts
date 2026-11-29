@@ -121,7 +121,7 @@ export interface DocRow { id: string; path: string; size: number; updated_at: st
 
 export interface LLMSettings {
   provider: "heuristic" | "anthropic" | "openai" | "github-models"; model: string; base_url: string; has_key: boolean; source: "org" | "env";
-  input_price: number | null; output_price: number | null; offline: boolean; uses_github_token?: boolean; presets: Record<string, string[]>; embedding_provider: string;
+  input_price: number | null; output_price: number | null; offline: boolean; local?: boolean; uses_github_token?: boolean; presets: Record<string, string[]>; embedding_provider: string;
 }
 
 export interface PullRow { number: number; title: string; state: "open" | "closed" | "merged"; author: string; url: string; files: number; commits: number; jira_keys: string[]; labels: string[]; merged_at: string | null; created_at: string }
@@ -208,7 +208,7 @@ export interface ModelList { provider: string; current: string; current_found: b
 
 export type Tier = "light" | "standard" | "strong";
 export interface RegModel { id: string; model: string; tier: Tier; enabled: boolean; input_price: number | null; output_price: number | null }
-export interface RegConnection { id: string; provider: string; base_url: string | null; has_key: boolean; legacy?: boolean; models: RegModel[] }
+export interface RegConnection { id: string; provider: string; base_url: string | null; has_key: boolean; local?: boolean; legacy?: boolean; models: RegModel[] }
 export interface PlanRow { kind: string; label: string; tier: Tier; model: string | null; provider: string | null; why: string }
 export interface ModelRegistry { connections: RegConnection[]; savings_mode: boolean; independent_review?: boolean; explorer?: boolean; plan: PlanRow[]; multi: boolean; active: number }
 export interface MemoryStats { enabled: boolean; entries: number; hits: number; tokens_saved: number; threshold: number; ttl_hours: number }

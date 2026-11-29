@@ -119,6 +119,8 @@ wanted tier by price, then the nearest tiers preferring stronger. `LLMClient.com
 when a `validate` callback rejects an answer, retries once with the next stronger model. One model means no routing, so the
 original single-model behaviour is unchanged. Every call is a usage event with its own model and price.
 
+**Local models** (`services/local_models.py`) are the OpenAI compatible provider at a local address, not a provider of their own, so routing, usage and answer memory treat them like any other model. The module decides what is local, when a key may be empty, which addresses production may call (`validate_model_url`) and the context probe: 1,200 short numbered lines behind a random line, so no prompt cache can shrink the count, and a warning when the server reports fewer than 6,000 prompt tokens.
+
 ## Answer memory and shared context
 `services/answer_memory.py`. A model-written answer is stored (`answer_memory`) with the question's embedding, the answer
 and sources, and a *fingerprint* of the indexed sources it relied on (repository ids, indexed commit, chunk and file counts,
