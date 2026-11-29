@@ -361,18 +361,20 @@ export interface Persona { key: string; name: string; summary: string; placehold
 export interface PersonaDesign { hld: string; lld: string; diagram: string; components: { name: string; responsibility: string; files: string[] }[]; flows: { name: string; steps: string[]; files: string[] }[]; not_covered: string[] }
 export interface PersonaRunShort { id: string; persona: string; persona_name: string; mode?: string; title: string; status: string; repo: string; repo_id: string; created_at: string; found: number; high: number; tokens: FeatureTokens; shared: boolean; mine: boolean; author_name: string }
 export interface PersonaFinding { title: string; severity: string; file: string; line: number; evidence: string; explanation: string; suggestion: string; code: string; code_ok: boolean | null }
-export interface PersonaRunView extends PersonaRunShort { request: string; summary: string; findings: PersonaFinding[]; notes: { mode?: string; coverage: { file: string; whole: boolean; outline?: boolean }[]; main_files?: string[]; design?: PersonaDesign; dropped: number; reasons: string[]; limit: string; dependencies?: { facts: FeatureFact[]; hidden: number } }; model: string; error: string; base_sha: string; reused?: boolean }
+export interface PersonaRunView extends PersonaRunShort { request: string; summary: string; findings: PersonaFinding[]; notes: { mode?: string; standing_files?: string[]; coverage: { file: string; whole: boolean; outline?: boolean }[]; main_files?: string[]; design?: PersonaDesign; dropped: number; reasons: string[]; limit: string; dependencies?: { facts: FeatureFact[]; hidden: number } }; model: string; error: string; base_sha: string; reused?: boolean }
 export interface AgentSummary {
   paused: boolean; rules_on: number; runs_24h: number; failed_24h: number; working_now: number; waiting: number; tokens_used: number; token_budget: number;
   by_event: Record<string, { runs: number; failed: number }>; last_run: { title: string; event: string; status: string; created_at: string } | null;
 }
+export interface WebhookDelivery { id: string; event: string; action: string; repo: string; outcome: "ok" | "ignored" | "rejected" | "error"; note: string; at: string }
+export interface AgentWebhook { secret_set: boolean; path: string; events: { event: string; for: string }[]; last_delivery_at: string | null; deliveries: WebhookDelivery[] }
 export interface AutomationRule { enabled: boolean; daily_limit: number; all_branches: boolean; re_review?: boolean }
 export interface AutomationEvent { all: AutomationRule; repositories: (AutomationRule & { id: string; name: string; own_rule: boolean })[]; used_today: number }
 export interface AutomationInvestigation { id: string; title: string; status: string; ai: boolean; models: string[]; tokens: number }
 export interface AutomationReview { id: string; persona: string; status: string; model: string; findings: number; summary: string; ai: boolean; attempts?: number }
 export interface AutomationRun {
   id: string; event: "ci_failure" | "pr_review" | "drift_draft" | "watch"; repo: string; title: string; status: "started" | "skipped" | "failed" | "cancelled"; reason: string; link: string; created_at: string;
-  investigations: AutomationInvestigation[]; reviews: AutomationReview[]; files: string[]; skipped?: { file: string; why: string }[]; retry: "try_again" | "run_anyway" | "review_again" | null;
+  investigations: AutomationInvestigation[]; reviews: AutomationReview[]; files: string[]; skipped?: { file: string; why: string }[]; retry: "try_again" | "run_anyway" | "review_again" | "answer_again" | null;
   can_cancel: boolean; trace: { at: string; what: string }[]; tokens: number;
 }
 export interface AgentDraft {
@@ -383,3 +385,5 @@ export interface AutomationRouting { task: string; tier: string; provider: strin
 export interface AutomationOverview { model: { ai: boolean; provider: string; model: string; multi: boolean; routing: AutomationRouting[] }; events: { ci_failure: AutomationEvent; pr_review: AutomationEvent; drift_draft: AutomationEvent; watch: AutomationEvent }; runs: AutomationRun[];
   controls: { paused: boolean; token_budget: number; tokens_used: number; failed_24h: number; stuck: number; problems: string[] } }
 export interface GithubLoginSettings { configured: boolean; app_configured: boolean; redirect_uri: string; allowed_domains?: string[]; default_role?: string; auto_provision?: boolean; enabled?: boolean }
+export interface InventoryFile { repo_id: string; repo: string; file: string; items: { name: string; detail: string; line: number }[] }
+export interface Inventory { repositories: Record<string, string>; envvars: { count: number; files: InventoryFile[] }; cli: { count: number; files: InventoryFile[] }; tables: { count: number; files: InventoryFile[] } }

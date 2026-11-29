@@ -266,6 +266,7 @@ ADMIN_ONLY_READS = {
     "/api/automations",  # which automatic rules are on and what they started
     "/api/automations/summary",  # the agent at a glance
     "/api/automations/inbox",  # what the agent drafted, waiting for a person
+    "/api/automations/webhook",  # the GitHub connection and the latest deliveries
     "/api/auth/people",
     "/api/auth/users",  # emails, roles and whether two-step sign-in is on, for everyone
     "/api/feedback/export",
@@ -282,7 +283,12 @@ ADMIN_ONLY_READS = {
     "/api/wiki/confluence/spaces",
     "/api/wiki/confluence/spaces/{key}/pages",
 }
-MEMBER_ONLY_READS = {"/api/jira/issue-types", "/api/jira/issues", "/api/jira/issues/{key}", "/api/jira/projects"}
+MEMBER_ONLY_READS = {
+    "/api/jira/issue-types",
+    "/api/jira/issues",
+    "/api/jira/issues/{key}",
+    "/api/jira/projects",
+}
 
 
 def test_which_reads_each_role_has_is_pinned_so_a_new_one_is_a_decision(client, auth, people):
@@ -325,6 +331,7 @@ VIEWER_READS = """
     /api/feedback/summary
     /api/fix-proposals/{fix_id}
     /api/fix-proposals/{fix_id}/patch
+    /api/fix-proposals/{fix_id}/preflight
     /api/github/connection
     /api/github/repos
     /api/github/repos/{owner}/{name}/branches
@@ -350,6 +357,7 @@ VIEWER_READS = """
     /api/graph/path
     /api/graph/report
     /api/graph/stats
+    /api/inventory
     /api/investigations
     /api/investigations/{inv_id}
     /api/investigations/{inv_id}/events
