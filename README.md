@@ -4,27 +4,34 @@
 
 **Version v0.2.4.** Usable and tested, but early: expect rough edges and changes between releases. Releases are listed in the [changelog](changelog/README.md). The running version is shown in the app's sidebar and on the sign-in page, and returned by `/healthz`.
 
-**DeepMind Wiki: a living wiki for your code and docs.** Point RepoLens at your repositories, READMEs, Confluence, Jira, Slack, Notion, Google Docs or SharePoint, and it builds a wiki you can browse and ask questions of, with a code atlas for every repository and an at-a-glance card (kind, owner, warnings, commands) for every page. Answers cite their sources. It also keeps the wiki honest: it flags pages that may be out of date when the code they describe changes, finds orphaned, duplicated and broken pages, and drafts edits that a person reviews before anything changes.
+**Ask your code and documents, find the root cause of a bug, and keep the docs honest.** Point RepoLens at your repositories and documents (README files, Confluence, Jira, Slack, Notion, Google Docs or SharePoint). Answers cite their sources, an investigation ranks likely causes with the code and commits behind each, and wiki pages are flagged when the code they describe changes. It runs on your own machine and needs no language model; connect your own to get better wording, drafts and reviews.
 
-On top of the wiki, RepoLens runs **evidence-backed root-cause investigations** from a bug report, CI log or Jira ticket, and turns a confirmed cause into a runbook or a human-approved fix pull request. See [`docs/architecture.md`](docs/architecture.md) for how it works and [`docs/features.md`](docs/features.md) for what is implemented.
+![An investigation: the likely root cause with its file and line, the commit that changed it, a confidence score and the checked citations](docs/images/investigation.png)
+
+<sub>The screenshots use small invented repositories. This investigation ran with no language model.</sub>
+
+**New here?** Try the [quick start](#quick-start) or the [five-minute quickstart](docs/quickstart.md). **Contributing?** See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## What you can do with it
+
+| You want to | Use |
+|---|---|
+| Ask how something works, with sources | **Ask** (chat) and **Knowledge** |
+| Find why something broke, from a bug report, CI log or Jira ticket | **Investigations** |
+| Have failed CI runs and new pull requests looked at as they happen | **Agent** |
+| See how repositories depend on each other | **Graph** |
+| List every environment variable, command and database table | **Knowledge → Inventory** |
+| Get a specialist's review: security, tests, architecture, code, dependencies or docs | **Agent personas** |
+| Draft a feature with its tests, to review yourself | **Build a feature** |
+| Score how risky a change is and which tests to run | **Change Risk** |
+| Keep documentation current, and find who to ask | **DeepMind Wiki** and **Ownership** |
+
+![The Graph page: three repositories, with dashed lines showing which function or package of one uses another](docs/images/graph.png)
+
+**Under the hood:** code, documents, commits, pull requests and tickets go into one hybrid index and a knowledge graph. When models are connected they are routed by how hard the task is, repeated questions can be answered from a local memory, and retrieved context is condensed before it reaches a model. The [architecture guide](docs/architecture.md) explains how it works, [features](docs/features.md) lists what is implemented, and [`evals/`](evals/README.md) holds the benchmark.
 
 **Stack:** FastAPI · LangGraph · PostgreSQL + pgvector · Tree-sitter · Vite + React + TypeScript + Tailwind ·
 OpenTelemetry/Prometheus · Docker · Kubernetes · GitHub Actions.
-
-**Under the hood:** your docs, pull requests, tickets and code become one searchable, connected knowledge base, and answers
-from it with citations while keeping model cost low: several models are routed by task difficulty, repeated questions are
-answered from a local memory, and retrieved context is condensed before it reaches a model. Nothing needs a model to work;
-connecting one only improves the wording.
-
-**Screens:** Dashboard (with a getting-started checklist and Ctrl+K jump-to), **Graph** (how repositories depend on each other, with the proof), **Build a feature** (the model drafts a change, tests and a pull request text for you to review; nothing is applied), **Agent personas** (a security auditor, test engineer, architect or developer reviews code and quotes what it found), **DeepMind Wiki** (browse, ask, concepts, health, drift, proposals, sources), **Ownership**, Investigations (from a bug report or a CI log), **Knowledge** (Ask with citations, interactive graph, document upload), Repository Explorer,
-Investigation View (root cause, confidence, timeline, code/commit/doc/test/PR evidence, report, human review), **Change
-Risk** (score a commit, branch or PR with signals, blast radius and tests to run), Token Usage & Cost, Jira, Settings (LLM
-provider + key, GitHub sign-in).
-
-**Knowledge base:** ingests source code, Markdown/RST/text docs (git or upload), commits + diffs and GitHub pull
-requests into one hybrid index and a typed knowledge graph (calls, imports, tests, doc links/mentions, semantic
-similarity, PR↔commit↔file). See [`docs/architecture.md`](docs/architecture.md), the feature checklist in [`docs/features.md`](docs/features.md) and the
-benchmark in [`evals/`](evals/README.md).
 
 ## How it fits together
 
@@ -47,21 +54,23 @@ flowchart LR
 
 Everything left of the model router runs on your own machine without calling any AI service: no model is required for search, ranking or git-history analysis. A model only improves the wording of answers; people confirm findings before anything is published or proposed.
 
-**New here?** Follow the [five-minute quickstart](docs/quickstart.md). **Contributing?** See [CONTRIBUTING.md](CONTRIBUTING.md).
-
 ## Highlights
 
 * **Investigations** from a bug report, a CI log or a Jira ticket: ranked causes with cited code, commits and pull requests, an error-against-code reading (KeyError, None, index, divide-by-zero), human review, and reports you approve before they reach Jira.
+* **Agent** (off until an admin turns it on): investigates failed CI runs, reviews new pull requests (needs a model), drafts updates for stale wiki pages, and answers `/repolens review` or `/repolens ask <question>` in a pull request comment. It writes to GitHub only when an admin approves a drafted comment from the Inbox. It has daily limits, a pause and a token budget. So far it has not been tested with GitHub delivering to a public address.
 * **Jira**: read tickets and comments in the app, run an analysis of what was tried and what is unknown, then investigate with those signals.
 * **Models and routing**: connect several models and providers, test each, and give each a tier. Plain tasks go to cheaper models, hard ones to stronger models, with fallback and one-step escalation.
 * **Answer memory**: earlier answers to similar questions are shown first and reused when the sources have not changed.
 * **DeepMind Wiki**: search by meaning, edit pages in place, a per-repository code atlas, and an at-a-glance card (kind, owner, warnings, commands) for every page.
 * **Ask (chat)**: a private chat over your repositories and documents with history, scope, editing, archiving, and a `.txt`/`.log` attachment for debugging; answers cite their sources; a **Gaps** tab lists the questions it could not answer, with a one-click starter page.
 * **Graph**: pick repositories, or save them as a named system, and see how they depend on each other. Every link carries its proof: the import line (followed to the class or function it names in the other repository; read for Python, JavaScript/TypeScript, Go, Java, Kotlin, C#, Rust, C, C++, Ruby, PHP, Swift and Scala) or the URL that matches a route the other one serves; calls matched by a name alone are hidden by default. Click a class or function for what breaks if it changes and who to ask, see what other repositories use from one repository, see which dependencies appeared or went away, and ask a question that is answered only from the repositories you chose.
+* **Inventory**: the environment variables, commands and database tables found in your repositories, each with its file and line. Pattern based, so a name built at run time is not seen.
 * **Measure it on your repo**: tests how often RepoLens finds the files behind your own past bug fixes, on your machine, with a confidence range.
 * **Suggested fixes**: a drafted patch for a confirmed cause that a person approves before a draft pull request is opened; never merged.
 * **Editor and CI**: an MCP server for Claude Code, Cursor and others, and a GitHub Action that comments change risk on every pull request.
 * **Accounts**: profile, device sessions you can end, idle timeout, sign-in rate limiting, and an Insights page for utilisation and AI savings.
+
+![The Inventory tab: environment variables grouped by the file that reads them, with line numbers](docs/images/inventory.png)
 
 ## DeepMind Wiki
 
@@ -91,7 +100,7 @@ narrative synthesis (and `REPOLENS_PRICING_JSON` for cost estimates).
 cd backend  && python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]" && pytest
 make dev-api      # SQLite, auto-reload       |  make dev-web   # Vite on :5173, proxies /api
 make run          # whole stack on PostgreSQL     |  make help      # every target
-make check        # what CI runs: lint, types, tests
+make check        # before every push: lint, types, tests, build, evals
 ```
 
 Tests: `pytest` (SQLite) and `REPOLENS_TEST_DATABASE_URL=postgresql+psycopg://... pytest` (pgvector); `npm test` for the UI.
