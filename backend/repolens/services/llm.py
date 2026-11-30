@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import GithubConnection, LLMSetting
 from ..security import decrypt_secret, redact_secrets
-from . import usage
+from . import local_models, usage
 
 
 @dataclass
@@ -45,15 +45,54 @@ class LLMUnavailable(Exception):
     """Raised when no hosted model is configured (offline/heuristic mode)."""
 
 
+OPENAI_URL = "https://api.openai.com/v1"
+ANTHROPIC_URL = "https://api.anthropic.com"
 GITHUB_MODELS_URL = "https://models.github.ai/inference"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"  # Google's OpenAI-compatible endpoint
 RETRY_TOKENS = 16_000  # the most a call is asked for again when a reply came back empty because the budget ran out
 CHAT_PROVIDERS = ("anthropic", "openai", "github-models", "gemini")
+HOSTED_TIMEOUT_S = 120.0
 
 
 def github_token(db: Session, org_id: str) -> str:
     c = db.scalar(select(GithubConnection).where(GithubConnection.org_id == org_id))
     return decrypt_secret(c.token_encrypted) if c and c.token_encrypted else ""
+
+
+def call_url(provider: str, base_url: str) -> str:
+    """The address a call really goes to, whatever was typed. `base_url` is the one saved or entered."""
+    if provider == "gemini":
+        return GEMINI_URL  # fixed: the key is only ever sent to Google
+    default = httpx.URL(base_url or OPENAI_URL).host == "api.openai.com"
+    if provider == "github-models":  # fixed too, unless the server's operator pointed it somewhere else
+        return base_url if not default and base_url == get_settings().llm_base_url else GITHUB_MODELS_URL
+    if provider == "anthropic":  # the shared default address is OpenAI's, which means Anthropic's own here
+        return ANTHROPIC_URL if default else base_url
+    return base_url or OPENAI_URL
+
+
+def server_of(provider: str, base_url: str) -> tuple[str, str, int | None]:
+    """Which server would receive the key: scheme, host and port. A saved key never moves between two of these."""
+    try:
+        u = httpx.URL(call_url(provider, base_url))
+    except httpx.InvalidURL:
+        return ("invalid", base_url, None)
+    return (u.scheme, u.host.lower(), u.port or {"http": 80, "https": 443}.get(u.scheme))
+
+
+def server_key(provider: str, base_url: str) -> str:
+    """REPOLENS_LLM_API_KEY, only for a server the operator meant it for: that of the configured provider and
+    address. With no provider configured it may also go to a provider's own official address."""
+    s = get_settings()
+    if not s.llm_api_key:
+        return ""
+    if s.llm_provider in CHAT_PROVIDERS:
+        allowed = [server_of(s.llm_provider, s.llm_base_url)]
+    elif httpx.URL(s.llm_base_url or OPENAI_URL).host != "api.openai.com":
+        allowed = [server_of("openai", s.llm_base_url)]
+    else:
+        allowed = [server_of(p, "") for p in CHAT_PROVIDERS]
+    return s.llm_api_key if server_of(provider, base_url) in allowed else ""
 
 
 def resolve_config(db: Session, org_id: str) -> LLMConfig:
@@ -62,23 +101,22 @@ def resolve_config(db: Session, org_id: str) -> LLMConfig:
     if row is None:
         cfg = LLMConfig(s.llm_provider, s.llm_model, s.llm_base_url, s.llm_api_key, "env")
     else:
-        key = decrypt_secret(row.api_key_encrypted) if row.api_key_encrypted else s.llm_api_key
+        base = row.base_url or s.llm_base_url
+        # A stored key belongs to this row's server (saving sees to that); the server's own goes only where meant
+        key = decrypt_secret(row.api_key_encrypted) if row.api_key_encrypted else server_key(row.provider, base)
         cfg = LLMConfig(
             row.provider,
             row.model or s.llm_model,
-            row.base_url or s.llm_base_url,
+            base,
             key,
             "org",
             row.input_price,
             row.output_price,
         )
-    if cfg.provider == "gemini":
-        cfg.base_url = GEMINI_URL  # fixed: the key is only ever sent to Google
-    if cfg.provider == "github-models":
-        if "api.openai.com" in cfg.base_url:  # the default base URL is OpenAI's; GitHub Models has its own
-            cfg.base_url = GITHUB_MODELS_URL
-        if not cfg.api_key:  # fall back to the connected GitHub account's token
-            cfg.api_key = github_token(db, org_id)
+    if cfg.provider in ("gemini", "github-models"):
+        cfg.base_url = call_url(cfg.provider, cfg.base_url)
+    if cfg.provider == "github-models" and not cfg.api_key and cfg.base_url == GITHUB_MODELS_URL:
+        cfg.api_key = github_token(db, org_id)  # the connected GitHub account's token, for GitHub only
     return cfg
 
 
@@ -86,8 +124,12 @@ def _anthropic_call(system: str, prompt: str, max_tokens: int, cfg: LLMConfig) -
     import anthropic
 
     kwargs: dict = {"api_key": cfg.api_key or None}
-    if cfg.base_url and "api.openai.com" not in cfg.base_url:
-        kwargs["base_url"] = cfg.base_url
+    url = call_url("anthropic", cfg.base_url)
+    if url != ANTHROPIC_URL:
+        # Without a key the library would send ANTHROPIC_API_KEY from the environment to this address
+        if not cfg.api_key and cfg.base_url != get_settings().llm_base_url:
+            raise RuntimeError("Save an API key first")
+        kwargs["base_url"] = url
     client = anthropic.Anthropic(**kwargs)
     msg = client.messages.create(
         model=cfg.model, max_tokens=max_tokens, system=system, messages=[{"role": "user", "content": prompt}]
@@ -107,17 +149,45 @@ def _anthropic_call(system: str, prompt: str, max_tokens: int, cfg: LLMConfig) -
 _openai_transport: httpx.BaseTransport | None = None
 
 
+def _auth(cfg: LLMConfig) -> dict[str, str]:
+    return {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
+
+
+def _unreachable(base_url: str) -> str:
+    u = httpx.URL(base_url)
+    hint = (
+        " If RepoLens runs in Docker, localhost means its own container: use host.docker.internal instead."
+        if u.host in ("localhost", "127.0.0.1", "::1")
+        else ""
+    )
+    return f"Could not connect to the model server at {u.host}:{u.port or 80}. Check that it is running.{hint}"
+
+
 def _openai_call(system: str, prompt: str, max_tokens: int, cfg: LLMConfig) -> LLMResult:
-    with httpx.Client(timeout=120, transport=_openai_transport) as hc:
-        r = hc.post(
-            f"{cfg.base_url.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {cfg.api_key}"},
-            json={
-                "model": cfg.model,
-                "max_tokens": max_tokens,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-            },
-        )
+    local = local_models.is_local_url(cfg.base_url)
+    timeout = get_settings().local_model_timeout_s if local else HOSTED_TIMEOUT_S
+    try:
+        with httpx.Client(timeout=timeout, transport=_openai_transport) as hc:
+            r = hc.post(
+                f"{cfg.base_url.rstrip('/')}/chat/completions",
+                headers=_auth(cfg),
+                json={
+                    "model": cfg.model,
+                    "max_tokens": max_tokens,
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                },
+            )
+    except httpx.ConnectError:
+        if not local:
+            raise
+        raise RuntimeError(_unreachable(cfg.base_url)) from None
+    except httpx.TimeoutException:
+        if not local:
+            raise
+        raise RuntimeError(
+            f"The local model timed out after {int(timeout)} seconds. Try a smaller model, or raise "
+            "REPOLENS_LOCAL_MODEL_TIMEOUT_S."
+        ) from None
     if r.status_code in (401, 403):
         raise RuntimeError(
             f"The model service rejected the credentials ({r.status_code}). Check the key or token and its permissions."
@@ -158,6 +228,15 @@ def _openai_call(system: str, prompt: str, max_tokens: int, cfg: LLMConfig) -> L
     )
 
 
+def check_context(cfg: LLMConfig) -> str:
+    """For a local server only: send a long prompt and say if it was not all read. A warning, or empty."""
+    try:
+        res = _openai_call("You are checking a connection.", local_models.probe_prompt(), 16, cfg)
+    except Exception as e:  # noqa: BLE001 - the model already answered a short message, so this is advice only
+        return f"A long test prompt failed, so long questions may fail too: {redact_secrets(str(e))[:200]}"
+    return local_models.context_warning(res.input_tokens)
+
+
 def ping(cfg: LLMConfig) -> dict:
     """One tiny chat call with an explicit config (used to try credentials before they are saved)."""
     started = time.time()
@@ -184,7 +263,7 @@ GEMINI_NATIVE = "https://generativelanguage.googleapis.com/v1beta"
 
 def list_models(cfg: LLMConfig) -> list[dict]:
     """Models the configured key can use: [{id, name}]. Raises RuntimeError with a safe message."""
-    if not cfg.api_key:
+    if not cfg.api_key and not local_models.keyless(cfg.provider, cfg.base_url):
         raise RuntimeError("Save an API key first")
     with httpx.Client(timeout=30, transport=_models_transport, follow_redirects=False) as hc:
         try:
@@ -219,13 +298,15 @@ def list_models(cfg: LLMConfig) -> list[dict]:
                 _check(r, "Anthropic")
                 return [{"id": m["id"], "name": m.get("display_name", "")} for m in r.json().get("data", [])]
             if cfg.provider == "openai":
-                r = hc.get(f"{cfg.base_url.rstrip('/')}/models", headers={"Authorization": f"Bearer {cfg.api_key}"})
+                r = hc.get(f"{cfg.base_url.rstrip('/')}/models", headers=_auth(cfg))
                 _check(r, httpx.URL(cfg.base_url).host)
                 return sorted(
                     ({"id": m["id"], "name": ""} for m in r.json().get("data", []) if m.get("id")),
                     key=lambda m: m["id"],
                 )
         except httpx.HTTPError as e:
+            if isinstance(e, httpx.ConnectError) and local_models.is_local_url(cfg.base_url):
+                raise RuntimeError(_unreachable(cfg.base_url)) from None
             raise RuntimeError(f"The model service is unreachable ({type(e).__name__})") from None
         except (ValueError, KeyError):
             raise RuntimeError("The model service returned a list in an unexpected format") from None

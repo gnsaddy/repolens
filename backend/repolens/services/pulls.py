@@ -31,7 +31,7 @@ def sync_pulls(
         raws = [client.get_pull(gh_repo, n) for n in only]
     else:
         raws = client.list_pulls(gh_repo, limit)
-    embedder = Embedder()
+    embedder = Embedder(db)
     synced = 0
     for raw in raws:
         if not raw or "number" not in raw:

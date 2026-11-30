@@ -118,7 +118,7 @@ def run_investigation(inv_id: str, features: Features | None = None) -> None:
             org_id=inv.org_id,
             investigation_id=inv.id,
             llm=LLMClient(db, inv.org_id, "rca", inv.id, inv.jira_issue_key),
-            embedder=Embedder(),
+            embedder=Embedder(db),
             on_step=on_step,
             jira_issue_key=inv.jira_issue_key,
             features=features or Features(),
@@ -192,7 +192,7 @@ def _remember(db: Session, inv: Investigation) -> None:
     if not inv.root_cause:
         return
     summary = f"{inv.title}\nRoot cause (unconfirmed): {inv.root_cause}\nFix: {inv.suggested_fix}"
-    emb = Embedder().embed([summary])[0]
+    emb = Embedder(db).embed([summary])[0]
     db.add(
         MemoryEntry(
             org_id=inv.org_id,

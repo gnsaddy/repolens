@@ -86,7 +86,7 @@ Steps:
 4. **Release by pull request.** Tag a version in this repository (the CD workflow then publishes the images), then change the tag in your configuration repository. Argo CD shows the diff and syncs it.
 5. **Leave the push-style deploy off.** It is off by default: the CD workflow only publishes images and never needs a kubeconfig. It deploys from CI only if you set the repository variable `DEPLOY_MODE` to `kubectl` (and the `KUBECONFIG_B64` secret).
 
-Things to know: images exist only for tags shaped like `v0.1.0` (a label such as `v0.2-beta` does not build any; the app's own label, `v0.2.4`, now matches the release tag); `selfHeal` undoes edits made by hand with `kubectl`, which is the point; replica counts are left to the autoscaler; and Argo CD does not manage the ingress controller, cert-manager, the cluster issuer or the secrets above.
+Things to know: images exist only for tags shaped like `v0.1.0` (a label such as `v0.2-beta` does not build any; the app's own label, `v0.2.5`, now matches the release tag); `selfHeal` undoes edits made by hand with `kubectl`, which is the point; replica counts are left to the autoscaler; and Argo CD does not manage the ingress controller, cert-manager, the cluster issuer or the secrets above.
 
 ## Upload size limits
 
@@ -114,6 +114,16 @@ To keep a beta predictable, index a repository you have sized first, and watch t
 make backup                       # writes backups/repolens-<time>.dump from the compose database
 make restore file=backups/repolens-20261025T021500Z.dump   # restores into a new database named repolens_restore
 ```
+
+## Models on your own hardware
+
+Run the model server (Ollama, LM Studio, vLLM) where the API can reach it, then add it under Settings, AI and search, as a **Local model** (see `docs/features.md`).
+
+* **Compose:** use `http://host.docker.internal:11434/v1` for a server on the same machine, and make the server listen on an address the container can reach. Do not expose it to a network you do not trust: Ollama has no key of its own.
+* **Production:** set `REPOLENS_LOCAL_MODEL_HOSTS`, for example `host.docker.internal:11434`. In Kubernetes also allow the traffic in the network policy.
+* **Slow hardware:** raise `REPOLENS_LOCAL_MODEL_TIMEOUT_S` (default 600) together with the proxy's read timeout (`proxy_read_timeout` in `frontend/nginx.conf`, or the ingress annotation; both 660).
+* **Context window:** set it to 16,000 tokens or more where the model and memory allow.
+* **Search model:** an embedding model is a second, separate choice (Settings, AI and search, **Local search model**). Changing it holds every new vector in memory before the swap (about 60 MB for 20,000 chunks of 768 numbers, plus overhead). On PostgreSQL a change of size resizes columns, so the database user must own the tables; take a backup first. With several API replicas the choice applies to all of them at once, but the progress of a change is tracked by the replica that runs it.
 
 ## Logs: size and rotation
 
@@ -146,6 +156,19 @@ in-memory history is a few hundred small samples for the Insights page).
 - **Automatic quality check:** after an index finishes and something changed, saved questions run once (free, no model). Tune with
   `REPOLENS_AUTO_QUALITY_CHECKS` (true) and `REPOLENS_AUTO_QUALITY_DELAY_S` (120).
 
+## When a repository is not being checked for changes
+
+The first check runs 15 minutes after the server starts, then every `REPOLENS_AUTO_REINDEX_HOURS` (24; 0 turns checks off). The timer
+is not saved, so each restart starts it again: a server restarted more often than every 15 minutes never checks. When a check fails,
+the repository card shows why and the index stays as it was.
+
+| The card says (git said) | What to do |
+|---|---|
+| The saved access token was rejected (`could not read Username ... terminal prompts disabled`) | Connect GitHub or Bitbucket again under Settings. The saved token is sent to its host even for a public repository, so a bad token also stops public ones. |
+| Asked for a sign in and there is no saved token (the same git message) | Connect the account, and check the address: a host can answer this way for a repository that does not exist. |
+| The folder does not exist on this server (`cannot change to <path>`) | Fix the path. In Docker, mount the folder into the API container. |
+| Git will not read the folder (`dubious ownership`) | Add the folder to `safe.directory` for the user that runs the API. |
+
 ## Retention and deleting data
 
 A daily job removes what is no longer useful: remembered answers past their lifetime, feedback older than 365 days, audit events older
@@ -161,13 +184,15 @@ in it>` shows what is there; add `--yes` to delete. Take a backup first. It cann
 
 Images run `alembic upgrade head` on start, so deploying a new image migrates the database. Take a backup first
 (`kubectl create job --from=cronjob/postgres-backup`), and read the **Upgrade notes** in `changelog/` for the versions you skip.
-Changing the embedding model needs `python -m repolens.devtools.reembed` (see `evals/README.md`).
+After changing `REPOLENS_EMBEDDING_*`, run `python -m repolens.devtools.reembed` (`--dry-run` shows what it would use). It computes new vectors from the stored text and swaps them in one transaction; nothing is cloned or indexed again. A model chosen in Settings overrides these variables until an admin returns to the server default.
+
+**If you ran the reembed tool of 0.2.4 or earlier**, unchanged code chunks and older commits kept no vector (PostgreSQL) or the old model's vector (SQLite) after the re-index that followed. Running the tool once more repairs this.
 
 ## Versions and releases
-The app is at **v0.2.4**. The number lives in `backend/repolens/__init__.py` (`VERSION_LABEL`, with the same number as `__version__` for packaging), `frontend/src/lib/version.ts` and `frontend/package.json`; `tests/test_version.py` fails if they disagree. `GET /healthz` returns it (`{"status": "ok", "version": "v0.2.4"}`), which is the quickest way to see what a server runs. To make a version: work on a branch named after it (`0.2.4`), change the number in those places (and the changelog file, which is named after it), commit, open a pull request into `main` and merge it once CI passes; CI then runs on `main` and the CD workflow publishes the images at that version. Push a tag with the same number, for example `v0.2.4`, only when you also want to deploy to a cluster. The deploy workflow (`cd.yml`) only starts on tags shaped like `vMAJOR.MINOR.PATCH`, so a tag such as `v0.2-beta` publishes nothing.
+The app is at **v0.2.5**. The number lives in `backend/repolens/__init__.py` (`VERSION_LABEL`, with the same number as `__version__` for packaging), `frontend/src/lib/version.ts` and `frontend/package.json`; `tests/test_version.py` fails if they disagree. `GET /healthz` returns it (`{"status": "ok", "version": "v0.2.5"}`), which is the quickest way to see what a server runs. To make a version: work on a branch named after it (`0.2.5`), change the number in those places (and the changelog file, which is named after it), commit, open a pull request into `main` and merge it once CI passes; CI then runs on `main` and the CD workflow publishes the images at that version. Push a tag with the same number, for example `v0.2.5`, only when you also want to deploy to a cluster. The deploy workflow (`cd.yml`) only starts on tags shaped like `vMAJOR.MINOR.PATCH`, so a tag such as `v0.2-beta` publishes nothing.
 
 ### What a release tag does
-The CD workflow (`.github/workflows/cd.yml`) starts when the CI workflow finishes on `main`, and when a tag shaped like `v0.2.4` is pushed or it is run by hand. Its **publish** job builds `repolens-api` and `repolens-web` and pushes them to `ghcr.io/<owner>/` tagged with the app's own version read from `backend/repolens/__init__.py` (without the `v`). So until the version number changes, each commit on `main` whose CI run passed replaces the images of that version; a tag must equal that version or the run stops. Nothing is published for a failed CI run or a pull request, and a tag or a manual run publishes only if CI already passed for that commit (the **CI must have passed for this commit** step looks it up, which is why the job may read Actions). After a push to `main` has published its images, the **release** job gives that commit the tag `v<version>` (for example `v0.2.4`) and a GitHub Release (the changelog as its notes, the image names, a compare link) if they do not exist yet. To make the Release for an older version, run the **Release** workflow from the Actions tab with that version; an existing tag is never moved, so the first green commit of a version is the release. A tag made this way does not start another run (GitHub ignores events from the workflow token), so it neither rebuilds the images nor deploys; push a tag yourself to deploy. That is all it does by default. The **deploy** job applies the images to a Kubernetes cluster with `kubectl`. It runs only for a tag (never for a push to `main`), only when the repository variable `DEPLOY_MODE` is set to `kubectl` (a *repository* variable under Settings, Secrets and variables, Actions, Variables; an environment variable is not visible to the job condition) and the `KUBECONFIG_B64` secret holds a kubeconfig. Without a cluster, or with Argo CD, leave it unset. Releases before this change deployed unless `DEPLOY_MODE` was `gitops`; anyone relying on that must now set `kubectl`.
+The CD workflow (`.github/workflows/cd.yml`) starts when the CI workflow finishes on `main`, and when a tag shaped like `v0.2.5` is pushed or it is run by hand. Its **publish** job builds `repolens-api` and `repolens-web` and pushes them to `ghcr.io/<owner>/` tagged with the app's own version read from `backend/repolens/__init__.py` (without the `v`). So until the version number changes, each commit on `main` whose CI run passed replaces the images of that version; a tag must equal that version or the run stops. Nothing is published for a failed CI run or a pull request, and a tag or a manual run publishes only if CI already passed for that commit (the **CI must have passed for this commit** step looks it up, which is why the job may read Actions). After a push to `main` has published its images, the **release** job gives that commit the tag `v<version>` (for example `v0.2.5`) and a GitHub Release (the changelog as its notes, the image names, a compare link) if they do not exist yet. To make the Release for an older version, run the **Release** workflow from the Actions tab with that version; an existing tag is never moved, so the first green commit of a version is the release. A tag made this way does not start another run (GitHub ignores events from the workflow token), so it neither rebuilds the images nor deploys; push a tag yourself to deploy. That is all it does by default. The **deploy** job applies the images to a Kubernetes cluster with `kubectl`. It runs only for a tag (never for a push to `main`), only when the repository variable `DEPLOY_MODE` is set to `kubectl` (a *repository* variable under Settings, Secrets and variables, Actions, Variables; an environment variable is not visible to the job condition) and the `KUBECONFIG_B64` secret holds a kubeconfig. Without a cluster, or with Argo CD, leave it unset. Releases before this change deployed unless `DEPLOY_MODE` was `gitops`; anyone relying on that must now set `kubectl`.
 
 ### Trying suggested fixes on a real repository
 

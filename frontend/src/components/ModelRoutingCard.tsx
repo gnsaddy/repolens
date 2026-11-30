@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { ConnectionCard, StatusPill, selectCls } from "@/components/ConnectionCard";
 import { useConfirm, useToast } from "@/components/feedback";
+import LocalModelFields, { apiProvider, DEFAULT_LOCAL_URL, LOCAL, LOCAL_KEY_HELP, LOCAL_LABEL } from "@/components/LocalModelFields";
 import Modal from "@/components/Modal";
 import { providerLabel } from "@/components/LanguageModelCard";
 import { Badge, Button, ErrorNote, Input, Label } from "@/components/ui";
@@ -11,7 +12,7 @@ import { api, type MemoryStats, type ModelRegistry, type Tier } from "@/lib/api"
 import { cn } from "@/lib/utils";
 
 const TIERS: [Tier, string][] = [["light", "Light — quick, cheap"], ["standard", "Standard"], ["strong", "Strong — hard problems"]];
-const PROVIDERS = [["gemini", "Google Gemini"], ["anthropic", "Anthropic Claude"], ["openai", "OpenAI compatible"]] as const;
+const PROVIDERS = [["gemini", "Google Gemini"], ["anthropic", "Anthropic Claude"], ["openai", "OpenAI compatible"], [LOCAL, LOCAL_LABEL]] as const;
 const guessTier = (id: string): Tier => (/(^|[-_.:/])(lite|mini|nano|small|haiku|flash-8b)([-_.:/]|$)/i.test(id) ? "light" : /(^|[-_.:/])(pro|opus|ultra|large|o1|o3)([-_.:/]|$)/i.test(id) ? "strong" : "standard");
 const tierTone = (t: Tier) => (t === "light" ? "green" : t === "strong" ? "brand" : "gray") as "green" | "brand" | "gray";
 
@@ -22,7 +23,7 @@ export default function ModelRoutingCard({ admin }: { admin: boolean }) {
   const ask = useConfirm();
   const { data } = useQuery({ queryKey: ["model-registry"], queryFn: () => api<ModelRegistry>("/settings/models") });
   const [open, setOpen] = useState(false);
-  const put = (d: ModelRegistry) => qc.setQueryData(["model-registry"], d);
+  const put = (d: ModelRegistry) => { qc.setQueryData(["model-registry"], d); qc.invalidateQueries({ queryKey: ["outbound"] }); };
   const savings = useMutation({ mutationFn: (v: boolean) => api<ModelRegistry>("/settings/routing", { method: "PUT", json: { savings_mode: v } }), onSuccess: put });
   const review = useMutation({ mutationFn: (v: boolean) => api<ModelRegistry>("/settings/review", { method: "PUT", json: { enabled: v } }), onSuccess: put });
   const explorer = useMutation({ mutationFn: (v: boolean) => api<ModelRegistry>("/settings/explorer", { method: "PUT", json: { enabled: v } }), onSuccess: put });
@@ -39,9 +40,9 @@ export default function ModelRoutingCard({ admin }: { admin: boolean }) {
         {data.connections.length === 0 ? <p className="body-6 text-muted">{admin ? "Add a model to get AI written answers; everything also works without one." : "No models configured."}</p> : (
           <div className="space-y-4">
             {data.connections.map((c) => (
-              <section key={c.id} aria-label={`${providerLabel(c.provider)} models`} className="rounded-lg border border-line">
+              <section key={c.id} aria-label={`${providerLabel(c.local ? LOCAL : c.provider)} models`} className="rounded-lg border border-line">
                 <header className="flex items-center justify-between bg-slate-50 px-3 py-2 body-6">
-                  <span className="font-medium">{providerLabel(c.provider)}{c.base_url && <span className="ml-2 caption-5 text-muted">{c.base_url}</span>}</span>
+                  <span className="font-medium">{providerLabel(c.local ? LOCAL : c.provider)}{c.base_url && <span className="ml-2 caption-5 text-muted">{c.base_url}</span>}</span>
                   {admin && !c.legacy && <button className="caption-5 text-red-600 hover:underline" onClick={async () => { if (await ask({ title: `Remove ${providerLabel(c.provider)}?`, message: "Its key and its models are deleted. Tasks move to your other models.", confirmLabel: "Remove", danger: true })) delConn.mutate(c.id); }}>Remove provider</button>}
                 </header>
                 <ul className="divide-y divide-line">
@@ -89,15 +90,17 @@ function AddModels({ data, onDone }: { data: ModelRegistry; onDone: (d: ModelReg
   const [picked, setPicked] = useState<Record<string, Tier>>({});
   const [filter, setFilter] = useState("");
   const [err, setErr] = useState("");
-  const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({});
+  const [results, setResults] = useState<Record<string, { ok: boolean; text: string; warning?: string }>>({});
   const [testing, setTesting] = useState(false);
-  const stored = data.connections.some((c) => c.provider === provider && !c.legacy && c.has_key);
+  const local = provider === LOCAL;
+  const stored = data.connections.some((c) => c.provider === apiProvider(provider) && !c.legacy && c.has_key && !!c.local === local && (apiProvider(provider) !== "openai" || c.base_url === (baseUrl.trim() || "https://api.openai.com/v1")));
+  const ready = local ? !!baseUrl : !!apiKey || stored;
   const check = useMutation({
-    mutationFn: () => api<{ ok: boolean; error?: string; models?: { id: string }[] }>("/settings/llm/check", { method: "POST", json: { provider, api_key: apiKey, base_url: baseUrl, model: "" } }),
+    mutationFn: () => api<{ ok: boolean; error?: string; models?: { id: string }[] }>("/settings/llm/check", { method: "POST", json: { provider: apiProvider(provider), api_key: apiKey, base_url: baseUrl, model: "" } }),
     onSuccess: (r) => { if (r.ok) { setErr(""); setModels((r.models ?? []).map((m) => m.id)); } else { setErr(r.error ?? "Failed"); setModels(null); } },
   });
   const save = useMutation({
-    mutationFn: () => api<ModelRegistry>("/settings/models/connections", { method: "POST", json: { provider, api_key: apiKey, base_url: baseUrl, models: Object.entries(picked).map(([model, tier]) => ({ model, tier })) } }),
+    mutationFn: () => api<ModelRegistry>("/settings/models/connections", { method: "POST", json: { provider: apiProvider(provider), api_key: apiKey, base_url: baseUrl, models: Object.entries(picked).map(([model, tier]) => ({ model, tier })) } }),
     onSuccess: onDone,
   });
   const reset = () => { setModels(null); setPicked({}); setErr(""); setResults({}); };
@@ -106,8 +109,8 @@ function AddModels({ data, onDone }: { data: ModelRegistry; onDone: (d: ModelReg
     for (const m of Object.keys(picked)) {
       if (results[m]?.ok) continue;
       try {
-        const r = await api<{ ok: boolean; error?: string; latency_ms?: number }>("/settings/llm/check", { method: "POST", json: { provider, api_key: apiKey, base_url: baseUrl, model: m } });
-        setResults((x) => ({ ...x, [m]: { ok: r.ok, text: r.ok ? `works, ${r.latency_ms} ms` : r.error ?? "Failed" } }));
+        const r = await api<{ ok: boolean; error?: string; warning?: string; latency_ms?: number }>("/settings/llm/check", { method: "POST", json: { provider: apiProvider(provider), api_key: apiKey, base_url: baseUrl, model: m } });
+        setResults((x) => ({ ...x, [m]: { ok: r.ok, warning: r.warning, text: r.ok ? `works, ${r.latency_ms} ms` : r.error ?? "Failed" } }));
       } catch (e) { setResults((x) => ({ ...x, [m]: { ok: false, text: (e as Error).message } })); }
     }
     setTesting(false);
@@ -117,15 +120,16 @@ function AddModels({ data, onDone }: { data: ModelRegistry; onDone: (d: ModelReg
   const allOk = count > 0 && Object.keys(picked).every((m) => results[m]?.ok);
   return (
     <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); if (count) save.mutate(); }}>
-      <label className="block"><Label>Provider</Label><select className={selectCls} value={provider} onChange={(e) => { setProvider(e.target.value); reset(); }}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+      <label className="block"><Label>Provider</Label><select className={selectCls} value={provider} onChange={(e) => { setProvider(e.target.value); setBaseUrl(e.target.value === LOCAL ? DEFAULT_LOCAL_URL : ""); reset(); }}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+      {local && <LocalModelFields url={baseUrl} onUrl={(v) => { setBaseUrl(v); reset(); }} />}
       {provider === "openai" && <label className="block"><Label>Base URL</Label><Input value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); reset(); }} placeholder="https://api.openai.com/v1" /></label>}
-      <label className="block"><Label>API key {stored && <span className="text-emerald-700">(stored — leave blank to keep)</span>}</Label>
-        <Input type="password" autoComplete="off" value={apiKey} onChange={(e) => { setApiKey(e.target.value); reset(); }} placeholder={stored ? "••••••••••••" : "Paste your API key"} /></label>
-      <Button type="button" variant={models ? "outline" : "primary"} disabled={check.isPending || (!apiKey && !stored)} onClick={() => check.mutate()}>{check.isPending ? "Testing…" : "Test connection"}</Button>
+      <label className="block"><Label>API key {local && "(optional) "}{stored && <span className="text-emerald-700">(stored — leave blank to keep)</span>}</Label>
+        <Input type="password" autoComplete="off" value={apiKey} onChange={(e) => { setApiKey(e.target.value); reset(); }} placeholder={stored ? "••••••••••••" : local ? "Usually not needed" : "Paste your API key"} />{local && <span className="mt-1 block caption-5 text-muted">{LOCAL_KEY_HELP}</span>}</label>
+      <Button type="button" variant={models ? "outline" : "primary"} disabled={check.isPending || !ready} onClick={() => check.mutate()}>{check.isPending ? "Testing…" : "Test connection"}</Button>
       {err && <p role="alert" className="body-6 text-red-600">{err}</p>}
       {models && (
         <div className="space-y-2 border-t border-line pt-3">
-          <p role="status" className="body-6 text-emerald-700">Key accepted. Tick the models to use, then test them.</p>
+          <p role="status" className="body-6 text-emerald-700">{local ? "Connected to the server" : "Key accepted"}. Tick the models to use, then test them.</p>
           <Input aria-label="Filter models" placeholder="Filter models…" className="h-8" value={filter} onChange={(e) => setFilter(e.target.value)} />
           <ul className="max-h-56 space-y-1 overflow-auto">{shown.map((m) => (
             <li key={m} className="flex items-center gap-2 body-6">
@@ -134,6 +138,7 @@ function AddModels({ data, onDone }: { data: ModelRegistry; onDone: (d: ModelReg
               {m in picked && <select aria-label={`Tier for ${m}`} className={cn(selectCls, "h-7 w-auto caption-5")} value={picked[m]} onChange={(e) => setPicked((p) => ({ ...p, [m]: e.target.value as Tier }))}>{TIERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
             </li>))}</ul>
           {count > 0 && <Button type="button" variant={allOk ? "outline" : "primary"} disabled={testing || allOk} onClick={testAll}>{testing ? "Testing…" : allOk ? "All models work" : `Test ${count} selected model${count === 1 ? "" : "s"}`}</Button>}
+          {Object.keys(picked).filter((m) => results[m]?.warning).map((m) => <p key={m} role="alert" className="rounded-lg bg-amber-50 p-3 caption-5 text-amber-900">{m}: {results[m].warning}</p>)}
           <p className="caption-5 text-muted">Tiers are guessed from the name; change them if needed. Cheap models take simple tasks, strong ones take hard tasks.</p>
         </div>)}
       <ErrorNote error={save.error} />

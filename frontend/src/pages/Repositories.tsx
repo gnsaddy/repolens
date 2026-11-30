@@ -10,6 +10,27 @@ import { canWrite, useAuth } from "@/lib/auth";
 import AccessPanel from "@/components/AccessPanel";
 import { timeAgo, safeHref } from "@/lib/utils";
 
+/** How and when this repository is checked for changes, and why the last check failed if it did. */
+function CheckStatus({ repo }: { repo: Repo }) {
+  const hours = repo.auto_check_hours;
+  const checked = repo.last_checked_at ? timeAgo(repo.last_checked_at) : null;
+  return (<>
+    {repo.check_error && (
+      <div className="mt-2 body-6 text-amber-700">
+        <p>The last check for changes failed{checked ? ` (${checked})` : ""}, so this index may be out of date.</p>
+        <p>{repo.check_error}</p>
+        <p className="caption-5 text-muted">Fix the cause, then press Reindex or wait for the next check.</p>
+      </div>)}
+    {hours !== undefined && (
+      <p className="mt-2 caption-5 text-muted">
+        {hours > 0
+          ? `Checked for changes every ${hours === 1 ? "hour" : `${hours} hours`}, first 15 minutes after the server starts (a restart starts that wait again). If the repository changed, it is indexed again automatically.`
+          : "Automatic checks for changes are turned off on this server."}
+        {!repo.check_error && (checked ? ` Last checked: ${checked}.` : " No check is recorded yet.")}
+      </p>)}
+  </>);
+}
+
 export default function Repositories() {
   const ask = useConfirm();
   const { user } = useAuth();
@@ -88,6 +109,7 @@ export default function Repositories() {
                     <span className="block truncate caption-5 text-muted">{r.file_count} files · updated {timeAgo(r.updated_at)}</span>
                   </span>
                   {r.status !== "ready" && <Badge tone={statusTone(r.status)}>{r.status}</Badge>}
+                  {r.status === "ready" && r.check_error && <Badge tone="amber">check failed</Badge>}
                 </button></li>))}</ul>)}
           </Card>
           {user?.role === "admin" && <StoragePanel />}
@@ -132,7 +154,7 @@ export default function Repositories() {
                   <p>Indexing failed{repo.last_error ? `: ${repo.last_error}` : " — check the path/URL and reindex."}</p>
                   <p className="caption-5 text-muted">A failure that can pass by itself, such as a timeout, is tried again automatically. Anything else needs the path, address or credentials fixed, then Reindex.</p>
                 </div>)}
-              {repo.status === "ready" && repo.source !== "docs" && <p className="mt-2 caption-5 text-muted">Checked once a day: if the repository changed, it is indexed again automatically.</p>}
+              {repo.status === "ready" && repo.source !== "docs" && <CheckStatus repo={repo} />}
             </Card>
             {user?.role === "admin" && <AccessPanel key={repo.id} repoId={repo.id} repoName={repo.name} />}
             <div className="grid gap-4 xl:grid-cols-[260px_1fr]">

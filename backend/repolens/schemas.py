@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .config import get_settings
+
 
 class ORM(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -80,6 +82,9 @@ class RepoOut(ORM):
     chunk_count: int
     updated_at: datetime
     last_error: str | None = None  # why the last index failed, while the repository is in the error state
+    last_checked_at: datetime | None = None  # when the repository was last checked for changes (or indexed)
+    check_error: str | None = None  # why that check failed, in plain words; cleared by a check or index that works
+    auto_check_hours: float = Field(default_factory=lambda: get_settings().auto_reindex_hours)  # 0: checks are off
 
     @field_validator("url")
     @classmethod
@@ -288,6 +293,15 @@ class LLMCheckIn(BaseModel):
     api_key: str = Field(default="", max_length=500)  # blank = use the stored key of the same provider
     base_url: str = Field(default="", max_length=500)
     model: str = Field(default="", max_length=100, pattern=r"^[\w.:/\-]*$")  # blank = just list the models
+
+
+class SearchModelListIn(BaseModel):
+    base_url: str = Field(min_length=1, max_length=500)
+
+
+class SearchModelIn(BaseModel):
+    base_url: str = Field(min_length=1, max_length=500)
+    model: str = Field(min_length=1, max_length=100, pattern=r"^[\w.:/\-]+$")
 
 
 class LLMSettingIn(BaseModel):

@@ -40,7 +40,7 @@ metadata:
   namespace: repolens
   annotations:
     nginx.ingress.kubernetes.io/proxy-buffering: "off"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "660"
     nginx.ingress.kubernetes.io/proxy-body-size: "101m"   # the controller default is 1 MB, which would refuse document imports
 spec:
   ingressClassName: nginx

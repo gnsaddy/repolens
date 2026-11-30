@@ -3,6 +3,7 @@ import { Check, Key as KeyRound } from "@phosphor-icons/react";
 import { useState, type FormEvent } from "react";
 import { ConnectionCard, StatusPill, selectCls } from "@/components/ConnectionCard";
 import { useConfirm, useToast } from "@/components/feedback";
+import LocalModelFields, { apiProvider, DEFAULT_LOCAL_URL, LOCAL, LOCAL_KEY_HELP, LOCAL_LABEL } from "@/components/LocalModelFields";
 import Modal from "@/components/Modal";
 import { Badge, Button, ErrorNote, Input, Label } from "@/components/ui";
 import { api, type LLMSettings } from "@/lib/api";
@@ -11,11 +12,15 @@ import { cn } from "@/lib/utils";
 const PROVIDERS = [
   ["gemini", "Google Gemini"],
   ["anthropic", "Anthropic Claude"],
-  ["openai", "OpenAI compatible (OpenAI, Azure, vLLM, Ollama…)"],
+  ["openai", "OpenAI compatible (OpenAI, Azure, hosted services)"],
+  [LOCAL, LOCAL_LABEL],
 ] as const;
+/** Whether two addresses reach the same server: the server only reuses a saved key when they do. */
+const origin = (url: string) => { try { return new URL(url.trim() || "https://api.openai.com/v1").origin; } catch { return url; } };
+
 export const providerLabel = (p: string) => PROVIDERS.find(([v]) => v === p)?.[1].split(" (")[0] ?? (p === "github-models" ? "GitHub Models (retired)" : p);
 
-interface CheckResult { ok: boolean; error?: string; models?: { id: string; name: string }[]; model?: string; latency_ms?: number; input_tokens?: number }
+interface CheckResult { ok: boolean; warning?: string; error?: string; models?: { id: string; name: string }[]; model?: string; latency_ms?: number; input_tokens?: number }
 const KEY_HELP: Record<string, string> = {
   gemini: "Create a key at aistudio.google.com/apikey. The free tier is rate limited and Google may use free tier requests to improve its products, so avoid it for private code.",
   anthropic: "Anthropic only supports API keys for apps (Claude subscription sign in is limited to Claude Code and claude.ai). Create one in the Claude Console.",
@@ -35,7 +40,7 @@ export default function LanguageModelCard({ admin }: { admin: boolean }) {
     onSuccess: (r) => setNote(r.ok ? { ok: true, text: `Replied in ${r.latency_ms} ms (${r.input_tokens} input tokens)` } : { ok: false, text: r.error ?? "Failed" }),
     onError: (e) => setNote({ ok: false, text: (e as Error).message }),
   });
-  const reset = useMutation({ mutationFn: () => api<LLMSettings>("/settings/llm", { method: "DELETE" }), onSuccess: (d) => { qc.setQueryData(["llm-settings"], d); setNote(null); toast("Language model disconnected"); } });
+  const reset = useMutation({ mutationFn: () => api<LLMSettings>("/settings/llm", { method: "DELETE" }), onSuccess: (d) => { qc.setQueryData(["llm-settings"], d); for (const key of ["outbound", "model-registry"]) qc.invalidateQueries({ queryKey: [key] }); setNote(null); toast("Language model disconnected"); } });
   const on = !!data && !data.offline;
 
   return (
@@ -50,9 +55,9 @@ export default function LanguageModelCard({ admin }: { admin: boolean }) {
         ) : <Button onClick={() => setOpen(true)}>Connect a language model</Button>) : undefined}>
         {on && data ? (
           <dl className="grid gap-x-6 gap-y-2 body-6 sm:grid-cols-3">
-            <div><dt className="caption-5 text-muted">Provider</dt><dd className="font-medium">{providerLabel(data.provider)}</dd></div>
+            <div><dt className="caption-5 text-muted">Provider</dt><dd className="font-medium">{providerLabel(data.local ? LOCAL : data.provider)}</dd></div>
             <div><dt className="caption-5 text-muted">Model in use</dt><dd><code className="rounded-md bg-slate-100 px-2 py-0.5 caption-4">{data.model}</code></dd></div>
-            <div><dt className="caption-5 text-muted">Key</dt><dd className="flex items-center gap-2 font-medium">stored<Badge tone="brand">{data.source === "org" ? "workspace setting" : "server default"}</Badge></dd></div>
+            <div><dt className="caption-5 text-muted">Key</dt><dd className="flex items-center gap-2 font-medium">{data.has_key ? "stored" : "not needed"}<Badge tone="brand">{data.source === "org" ? "workspace setting" : "server default"}</Badge></dd></div>
             {data.provider === "github-models" && <p role="alert" className="rounded-lg bg-amber-50 p-3 body-6 text-amber-900 sm:col-span-3">GitHub retired GitHub Models on 30 July 2026, so this no longer answers. Choose Change model and pick another provider.</p>}
           </dl>
         ) : <p className="body-6 text-muted">{admin ? "Not connected: answers and reports use the built in rules." : "Only workspace admins can connect a language model."}</p>}
@@ -66,8 +71,10 @@ function Wizard({ data, onDone }: { data?: LLMSettings; onDone: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const connected = !!data && !data.offline && PROVIDERS.some(([v]) => v === data.provider);
-  const [provider, setProvider] = useState<string>(connected ? data!.provider : "gemini");
+  const current = connected ? (data!.local ? LOCAL : data!.provider) : "gemini";
+  const [provider, setProvider] = useState<string>(current);
   const [baseUrl, setBaseUrl] = useState(connected && data!.provider === "openai" ? data!.base_url : "");
+  const local = provider === LOCAL;
   const [apiKey, setApiKey] = useState("");
   const [models, setModels] = useState<{ id: string; name: string }[] | null>(null);
   const [manual, setManual] = useState(false);
@@ -76,18 +83,21 @@ function Wizard({ data, onDone }: { data?: LLMSettings; onDone: () => void }) {
   const [ping, setPing] = useState<CheckResult | null>(null);
   const [input, setInput] = useState(data?.input_price?.toString() ?? "");
   const [output, setOutput] = useState(data?.output_price?.toString() ?? "");
-  const usesStored = connected && data!.provider === provider && !apiKey;
+  const sameServer = apiProvider(provider) !== "openai" || origin(baseUrl) === origin(data?.base_url ?? "");
+  const usesStored = connected && current === provider && !apiKey && sameServer && (!local || !!data!.has_key);
+  const keyStaysBehind = connected && current === provider && !apiKey && !sameServer && !!data!.has_key;
+  const ready = local ? !!baseUrl : !!apiKey || usesStored;
 
   const reset = () => { setModels(null); setManual(false); setModel(""); setPing(null); setCheckErr(""); };
   const [checkErr, setCheckErr] = useState("");
   const check = useMutation({
-    mutationFn: (m: string) => api<CheckResult>("/settings/llm/check", { method: "POST", json: { provider, api_key: apiKey, base_url: baseUrl, model: m } }),
+    mutationFn: (m: string) => api<CheckResult>("/settings/llm/check", { method: "POST", json: { provider: apiProvider(provider), api_key: apiKey, base_url: baseUrl, model: m } }),
   });
   const listModels = () => check.mutate("", { onSuccess: (r) => { setPing(null); setModel(""); if (r.ok) { setCheckErr(""); setModels(r.models ?? []); setManual(false); } else { setCheckErr(r.error ?? "Failed"); setModels(null); } } });
   const testModel = () => check.mutate(model, { onSuccess: (r) => setPing(r) });
   const save = useMutation({
-    mutationFn: () => api<LLMSettings>("/settings/llm", { method: "PUT", json: { provider, model, base_url: baseUrl, api_key: apiKey, input_price: input === "" ? null : Number(input), output_price: output === "" ? null : Number(output) } }),
-    onSuccess: (d) => { qc.setQueryData(["llm-settings"], d); toast(`Using ${model}`); onDone(); },
+    mutationFn: () => api<LLMSettings>("/settings/llm", { method: "PUT", json: { provider: apiProvider(provider), model, base_url: baseUrl, api_key: apiKey, input_price: input === "" ? null : Number(input), output_price: output === "" ? null : Number(output) } }),
+    onSuccess: (d) => { qc.setQueryData(["llm-settings"], d); for (const key of ["outbound", "model-registry"]) qc.invalidateQueries({ queryKey: [key] }); toast(`Using ${model}`); onDone(); },
   });
   const step = ping?.ok ? 3 : models || manual ? 2 : 1;
   const filtered = (models ?? []).filter((m) => `${m.id} ${m.name}`.toLowerCase().includes(filter.toLowerCase()));
@@ -101,30 +111,34 @@ function Wizard({ data, onDone }: { data?: LLMSettings; onDone: () => void }) {
       </ol>
       <div className="grid gap-3">
         <label className="block"><Label>Provider</Label>
-          <select className={selectCls} value={provider} onChange={(e) => { setProvider(e.target.value); reset(); }}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+          <select className={selectCls} value={provider} onChange={(e) => { const v = e.target.value; setProvider(v); setBaseUrl(v === current && data?.provider === "openai" ? data.base_url : v === LOCAL ? DEFAULT_LOCAL_URL : ""); reset(); }}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+        {local && <LocalModelFields url={baseUrl} onUrl={(v) => { setBaseUrl(v); reset(); }} />}
         {provider === "openai" && <label className="block"><Label>Base URL</Label><Input value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); reset(); }} placeholder="https://api.openai.com/v1" /></label>}
-        <label className="block"><Label>API key {usesStored && <span className="text-emerald-700">(stored — leave blank to keep)</span>}</Label>
-          <Input type="password" autoComplete="off" value={apiKey} onChange={(e) => { setApiKey(e.target.value); reset(); }} placeholder={usesStored ? "••••••••••••" : "Paste your API key"} />
-          <span className="mt-1 block caption-5 text-muted">{KEY_HELP[provider]} The key is sent only to the provider and stored encrypted.</span></label>
-        <div><Button type="button" variant={models || manual ? "outline" : "primary"} disabled={check.isPending || (!apiKey && !usesStored)} onClick={listModels}>{check.isPending && !model ? "Testing…" : "Test connection"}</Button></div>
+        <label className="block"><Label>API key {local && "(optional) "}{usesStored && <span className="text-emerald-700">(stored — leave blank to keep)</span>}</Label>
+          <Input type="password" autoComplete="off" value={apiKey} onChange={(e) => { setApiKey(e.target.value); reset(); }} placeholder={usesStored ? "••••••••••••" : local ? "Usually not needed" : "Paste your API key"} />
+          <span className="mt-1 block caption-5 text-muted">{local ? LOCAL_KEY_HELP : `${KEY_HELP[provider]} The key is sent only to the provider and stored encrypted.`}</span>
+          {keyStaysBehind && <span role="note" className="mt-1 block caption-5 text-amber-800">The saved key is for a different server, so it is not used for this address.</span>}</label>
+        <div><Button type="button" variant={models || manual ? "outline" : "primary"} disabled={check.isPending || !ready} onClick={listModels}>{check.isPending && !model ? "Testing…" : "Test connection"}</Button></div>
         {checkErr && <p role="alert" className="body-6 text-red-600">{checkErr}</p>}
         <ErrorNote error={check.error} />
       </div>
 
       {(models || manual) && (
         <div className="space-y-2 border-t border-line pt-4">
-          {models && <p role="status" className="body-6 text-emerald-700">Key accepted. {models.length} models available.</p>}
+          {models && <p role="status" className="body-6 text-emerald-700">{local ? "Connected to the server" : "Key accepted"}. {models.length} models available.</p>}
           {models && models.length > 0 && (<div aria-label="Available models">
             <Input aria-label="Filter models" placeholder="Filter models…" className="mb-2 h-8" value={filter} onChange={(e) => setFilter(e.target.value)} />
             <ul className="flex max-h-44 flex-wrap gap-2 overflow-auto">{filtered.map((m) => (
               <li key={m.id}><button type="button" title={m.name || m.id} aria-pressed={model === m.id} onClick={() => { setModel(m.id); setPing(null); }}
                 className={cn("rounded-full border px-3 py-1 caption-5", model === m.id ? "border-brand bg-indigo-50 font-medium text-brand" : "border-line bg-white hover:border-brand")}>{m.id}</button></li>))}</ul></div>)}
-          {(manual || !models?.length) && <label className="block"><Label>Model name</Label><Input aria-label="Model name" value={model} onChange={(e) => { setModel(e.target.value); setPing(null); }} placeholder="e.g. gpt-4o-mini" /></label>}
+          {(manual || !models?.length) && <label className="block"><Label>Model name</Label><Input aria-label="Model name" value={model} onChange={(e) => { setModel(e.target.value); setPing(null); }} placeholder={local ? "e.g. gemma3" : "e.g. gpt-4o-mini"} /></label>}
           {!manual && !!models?.length && <button type="button" className="caption-5 text-brand hover:underline" onClick={() => setManual(true)}>Type a model name instead</button>}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" disabled={!model || check.isPending} onClick={testModel}>{check.isPending && model ? "Testing…" : model ? `Test ${model}` : "Choose a model to test"}</Button>
             {ping && <span role="status" className={cn("body-6", ping.ok ? "text-emerald-700" : "text-red-600")}>{ping.ok ? `Works — replied in ${ping.latency_ms} ms (${ping.input_tokens} input tokens)` : ping.error}</span>}
           </div>
+          {ping?.warning && <p role="alert" className="rounded-lg bg-amber-50 p-3 body-6 text-amber-900">{ping.warning}</p>}
+          {local && check.isPending && model && <p className="caption-5 text-muted">A local model also gets a long test prompt, which can take a few minutes.</p>}
         </div>)}
 
       <details className="body-6"><summary className="cursor-pointer text-muted">Cost tracking (optional)</summary>

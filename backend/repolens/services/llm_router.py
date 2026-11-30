@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from ..models import LLMConnection, LLMModel, LLMSetting
 from ..security import decrypt_secret
 from .llm import CHAT_PROVIDERS, GEMINI_URL, LLMConfig, resolve_config
+from .local_models import is_local_url, keyless
 
 TIERS = ("light", "standard", "strong")
 # What each kind of task needs by default.
@@ -89,11 +90,10 @@ def complexity(t: Task) -> tuple[int, list[str]]:
 
 def _price(r: Route) -> float:
     c = r.cfg
-    return (
-        (c.input_price or 0.0) + (c.output_price or 0.0)
-        if c.input_price is not None or c.output_price is not None
-        else 1e9
-    )
+    if c.input_price is not None or c.output_price is not None:
+        return (c.input_price or 0.0) + (c.output_price or 0.0)
+    # An unpriced hosted model is assumed expensive; one on your own hardware costs nothing per call
+    return 0.0 if c.provider == "openai" and is_local_url(c.base_url) else 1e9
 
 
 def all_routes(db: Session, org_id: str) -> list[Route]:
@@ -106,14 +106,13 @@ def all_routes(db: Session, org_id: str) -> list[Route]:
     ).all()
     routes = []
     for m, c in rows:
-        if c.provider not in CHAT_PROVIDERS or not c.api_key_encrypted:
+        if c.provider not in CHAT_PROVIDERS or not (c.api_key_encrypted or keyless(c.provider, c.base_url)):
             continue
         base = GEMINI_URL if c.provider == "gemini" else c.base_url or "https://api.openai.com/v1"
+        key = decrypt_secret(c.api_key_encrypted) if c.api_key_encrypted else ""
         routes.append(
             Route(
-                LLMConfig(
-                    c.provider, m.model, base, decrypt_secret(c.api_key_encrypted), "org", m.input_price, m.output_price
-                ),
+                LLMConfig(c.provider, m.model, base, key, "org", m.input_price, m.output_price),
                 m.tier,
                 m.id,
             )

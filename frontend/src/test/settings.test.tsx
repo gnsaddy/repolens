@@ -139,6 +139,51 @@ describe("Language model", () => {
     expect(await screen.findByText("Offline")).toBeInTheDocument();
   });
 
+  it("does not offer the saved key for a different server address", async () => {
+    llmSetup("admin", { ...base, provider: "openai", model: "m", base_url: "https://a.example.com/v1", has_key: true, source: "org", offline: false }, geminiChecks);
+    await userEvent.click(await screen.findByRole("button", { name: "Change model" }));
+    const d = within(screen.getByRole("dialog"));
+    expect(d.getByText(/stored — leave blank to keep/)).toBeInTheDocument();
+    const url = d.getByLabelText("Base URL");
+    await userEvent.clear(url);
+    await userEvent.type(url, "https://b.example.com/v1");
+    expect(d.queryByText(/stored — leave blank to keep/)).toBeNull();
+    expect(d.getByRole("note")).toHaveTextContent("different server");
+    expect(d.getByRole("button", { name: "Test connection" })).toBeDisabled();
+    await userEvent.clear(url);
+    await userEvent.type(url, "https://a.example.com/v2"); // another path on the same server
+    expect(d.getByText(/stored — leave blank to keep/)).toBeInTheDocument();
+    expect(d.queryByRole("note")).toBeNull();
+  });
+
+  it("a local model needs no key, offers the usual servers and warns when the context window is small", async () => {
+    const flow = llmSetup("admin", base, (b) => (b.model ? { ok: true, model: b.model, latency_ms: 900, input_tokens: 9, warning: "The server read only 4,096 tokens" } : { ok: true, models: [{ id: "gemma3:4b", name: "" }] }));
+    await userEvent.click(await screen.findByRole("button", { name: "Connect a language model" }));
+    const d = within(screen.getByRole("dialog"));
+    await userEvent.selectOptions(d.getByLabelText("Provider"), "local");
+    expect(d.getByLabelText("Server address")).toHaveValue("http://localhost:11434/v1");
+    await userEvent.selectOptions(d.getByLabelText("Model server"), "lmstudio");
+    expect(d.getByLabelText("Server address")).toHaveValue("http://localhost:1234/v1");
+    expect(d.getByText("Leave empty unless your server asks for a key. A key saved for another service is never sent to it.")).toBeInTheDocument();
+    await userEvent.click(d.getByRole("button", { name: "Test connection" }));
+    expect(await d.findByText("Connected to the server. 1 models available.")).toBeInTheDocument();
+    await userEvent.click(d.getByRole("button", { name: "gemma3:4b" }));
+    await userEvent.click(d.getByRole("button", { name: "Test gemma3:4b" }));
+    expect(await d.findByRole("alert")).toHaveTextContent("read only 4,096 tokens");
+    await userEvent.click(d.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(flow.calls.find((c) => c.method === "PUT")?.body).toMatchObject({ provider: "openai", base_url: "http://localhost:1234/v1", model: "gemma3:4b", api_key: "" }));
+  });
+
+  it("shows a connected local model as one, with no key needed", async () => {
+    llmSetup("admin", { ...base, provider: "openai", model: "gemma3:4b", base_url: "http://localhost:11434/v1", local: true, has_key: false, source: "org", offline: false });
+    expect(await screen.findByText("Local model")).toBeInTheDocument();
+    expect(screen.getByText("not needed")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Change model" }));
+    const d = within(screen.getByRole("dialog"));
+    expect(d.getByLabelText("Provider")).toHaveValue("local");
+    expect(d.getByRole("button", { name: "Test connection" })).toBeEnabled();
+  });
+
   it("is read only for non-admins", async () => {
     llmSetup("member");
     expect(await screen.findByText(/Only workspace admins can connect a language model/)).toBeInTheDocument();

@@ -9,23 +9,38 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import Principal, current_principal
 from ..models import LLMConnection, LLMModel, LLMSetting
-from ..schemas import ConnectionIn, IndependentReviewIn, LLMCheckIn, LLMSettingIn, ModelPatch, RoutingIn, SkillIn
+from ..schemas import (
+    ConnectionIn,
+    IndependentReviewIn,
+    LLMCheckIn,
+    LLMSettingIn,
+    ModelPatch,
+    RoutingIn,
+    SearchModelIn,
+    SearchModelListIn,
+    SkillIn,
+)
 from ..security import decrypt_secret, encrypt_secret, redact_secrets
-from ..services import answer_memory, embedding_state, llm_router, retention
+from ..services import answer_memory, embedding_state, llm_router, retention, search_models
 from ..services import outbound as outbound_svc
 from ..services.access import scope_for
-from ..services.jira import JiraError, validate_base_url
+from ..services.jira import JiraError
 from ..services.llm import (
     CHAT_PROVIDERS,
     GEMINI_URL,
+    OPENAI_URL,
     LLMClient,
     LLMConfig,
     LLMUnavailable,
+    check_context,
     github_token,
     list_models,
     ping,
     resolve_config,
+    server_key,
+    server_of,
 )
+from ..services.local_models import keyless, validate_model_url
 from ..services.policy import authorize
 from ..services.usage import BudgetExceeded
 
@@ -57,6 +72,7 @@ def _view(db: Session, org_id: str) -> dict:
         "model": cfg.model,
         "base_url": cfg.base_url if cfg.provider == "openai" or cfg.source == "org" else "",
         "has_key": bool(cfg.api_key),
+        "local": keyless(cfg.provider, cfg.base_url),
         "source": cfg.source,
         "input_price": cfg.input_price,
         "output_price": cfg.output_price,
@@ -77,13 +93,15 @@ def outbound(p: Principal = Depends(current_principal), db: Session = Depends(ge
 def retrieval_status(p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
     """Read-only view of how search is configured on this server (set with REPOLENS_* environment variables)."""
     s = get_settings()
+    embedding = search_models.effective(db)
     return {
         "embedding_state": embedding_state.status(db, p.org_id),
         "embedding": {
-            "provider": s.embedding_provider,
-            "model": "local-hash-v1" if s.embedding_provider == "hash" else s.embedding_model,
-            "dimensions": s.embedding_dim,
-            "offline": s.embedding_provider == "hash",
+            "provider": embedding.provider,
+            "model": embedding.model,
+            "dimensions": embedding.dim,
+            "offline": embedding.provider == "hash",
+            "source": embedding.source,
         },
         "rerank": {
             "provider": s.rerank_provider,
@@ -98,6 +116,67 @@ def retrieval_status(p: Principal = Depends(current_principal), db: Session = De
     }
 
 
+# --------------------------------------------------------------------------------------- the local search model
+def _admin(p: Principal) -> None:  # a read an admin page polls: a plain check, so polling does not fill the audit log
+    if p.role != "admin":
+        raise HTTPException(403, "Only admins can see how the search model is set up")
+
+
+@router.get("/search-model")
+def get_search_model(p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    _admin(p)
+    return search_models.view(db)
+
+
+@router.post("/search-model/list")
+def list_search_models(
+    body: SearchModelListIn, p: Principal = Depends(current_principal), db: Session = Depends(get_db)
+):
+    """The models a local server has, with those that look like embedding models first."""
+    authorize(db, p, "llm.test", "search-models")
+    try:
+        url = search_models.check_url(body.base_url)
+        found = list_models(LLMConfig("openai", "", url, "", "org"))
+    except (search_models.SearchModelError, RuntimeError) as e:
+        return {"ok": False, "error": str(e)[:300]}
+    return {"ok": True, "models": sorted((m["id"] for m in found), key=lambda m: ("embed" not in m.lower(), m))}
+
+
+@router.post("/search-model/test")
+def test_search_model(body: SearchModelIn, p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    authorize(db, p, "llm.test", f"search-model-{body.model}")
+    try:
+        return {"ok": True, **search_models.probe(body.base_url, body.model)}
+    except search_models.SearchModelError as e:
+        return {"ok": False, "error": str(e)[:300]}
+
+
+def _start_switch(db: Session, p: Principal, choice: dict | None) -> dict:
+    try:
+        search_models.start_switch(db, p.user_id, choice, get_settings().run_jobs_inline)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+    return search_models.view(db)
+
+
+@router.post("/search-model/switch", status_code=202)
+def switch_search_model(body: SearchModelIn, p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    """Make every stored vector again with a local model, then use it. It is tested first."""
+    authorize(db, p, "llm.configure", "search-model", model=body.model)
+    try:
+        choice = search_models.probe(body.base_url, body.model)
+    except search_models.SearchModelError as e:
+        raise HTTPException(400, str(e)) from None
+    return _start_switch(db, p, choice)
+
+
+@router.post("/search-model/reset", status_code=202)
+def reset_search_model(p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    """Go back to the server's own REPOLENS_EMBEDDING_* settings, making every vector again."""
+    authorize(db, p, "llm.configure", "search-model-reset")
+    return _start_switch(db, p, None)
+
+
 @router.get("/llm")
 def get_llm(p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
     return _view(db, p.org_id)
@@ -108,16 +187,27 @@ def put_llm(body: LLMSettingIn, p: Principal = Depends(current_principal), db: S
     authorize(db, p, "llm.configure", body.provider, model=body.model)
     if body.base_url:
         try:
-            validate_base_url(body.base_url)
+            validate_model_url(body.base_url)
         except JiraError as e:
-            raise HTTPException(400, str(e).replace("Jira URL", "Base URL")) from e
+            raise HTTPException(400, str(e)) from e
     row = db.scalar(select(LLMSetting).where(LLMSetting.org_id == p.org_id))
     if row is None:
         row = LLMSetting(org_id=p.org_id)
         db.add(row)
-    existing_key = bool(row.api_key_encrypted) or bool(get_settings().llm_api_key)
+    local = keyless(body.provider, body.base_url)
+    default_url = get_settings().llm_base_url  # what a blank address means
+    new_url = body.base_url or default_url
+    moved = bool(row.api_key_encrypted) and not body.api_key
+    moved = moved and server_of(row.provider, row.base_url or default_url) != server_of(body.provider, new_url)
+    if moved:
+        row.api_key_encrypted = ""  # a key saved for another server must not follow to this one
+    existing_key = bool(row.api_key_encrypted) or bool(server_key(body.provider, new_url))
     github_ok = body.provider == "github-models" and bool(github_token(db, p.org_id))
-    if body.provider != "heuristic" and not body.api_key and not existing_key and not github_ok:
+    if body.provider != "heuristic" and not body.api_key and not existing_key and not github_ok and not local:
+        if moved:
+            raise HTTPException(
+                400, "The saved key is for a different server, so it was not reused. Paste the key for this one."
+            )
         raise HTTPException(
             400,
             "Connect GitHub first (or paste a token) to use GitHub Models"
@@ -150,8 +240,8 @@ def _scrub(text: str, key: str) -> str:
 
 
 def _stored_key(db: Session, org_id: str, provider: str, base_url: str = "") -> str:
-    """The key already saved for this provider: in the multi-model registry, else the single legacy setting."""
-    base = "" if provider != "openai" else base_url
+    """The key already saved for this provider and server: in the multi-model registry, else the single setting."""
+    base = "" if provider != "openai" else base_url or OPENAI_URL  # the list stores the address in full
     conn = db.scalar(
         select(LLMConnection).where(
             LLMConnection.org_id == org_id, LLMConnection.provider == provider, LLMConnection.base_url == base
@@ -160,7 +250,10 @@ def _stored_key(db: Session, org_id: str, provider: str, base_url: str = "") -> 
     if conn is not None and conn.api_key_encrypted:
         return decrypt_secret(conn.api_key_encrypted)
     stored = resolve_config(db, org_id)
-    return stored.api_key if stored.provider == provider else ""
+    # `check` uses the official address when none is typed, so compare with that and not with the server's default
+    target = base_url if provider == "openai" else ""
+    same = stored.provider == provider and server_of(provider, target) == server_of(provider, stored.base_url)
+    return stored.api_key if same else ""
 
 
 @router.post("/llm/check")
@@ -169,20 +262,23 @@ def check_llm(body: LLMCheckIn, p: Principal = Depends(current_principal), db: S
     with a model it sends one tiny test message."""
     authorize(db, p, "llm.test", f"check-{body.provider}")
     key = body.api_key.strip() or _stored_key(db, p.org_id, body.provider, body.base_url.strip())
-    if not key:
+    local = keyless(body.provider, body.base_url.strip())
+    if not key and not local:
         return {"ok": False, "error": "Paste an API key first"}
     base = {"gemini": GEMINI_URL, "anthropic": "", "openai": body.base_url.strip() or "https://api.openai.com/v1"}[
         body.provider
     ]
     if body.provider == "openai":
         try:
-            validate_base_url(base)
+            validate_model_url(base)
         except JiraError as e:
-            return {"ok": False, "error": str(e).replace("Jira URL", "Base URL")}
+            return {"ok": False, "error": str(e)}
     cfg = LLMConfig(body.provider, body.model, base, key, "org")
     try:
         if body.model:
-            return {"ok": True, **ping(cfg)}
+            result = {"ok": True, **ping(cfg)}
+            warning = check_context(cfg) if local else ""
+            return {**result, "warning": warning} if warning else result
         return {"ok": True, "models": list_models(cfg)}
     except Exception as e:  # provider errors must never leak the key
         text = str(e) if isinstance(e, RuntimeError) else f"{type(e).__name__}: {e}"
@@ -280,6 +376,7 @@ def _registry_view(db: Session, org_id: str) -> dict:
                 "provider": c.provider,
                 "base_url": c.base_url or None,
                 "has_key": bool(c.api_key_encrypted),
+                "local": keyless(c.provider, c.base_url),
                 "models": [
                     {
                         "id": m.id,
@@ -303,8 +400,9 @@ def _registry_view(db: Session, org_id: str) -> dict:
             {
                 "id": "legacy",
                 "provider": r.provider,
-                "base_url": None,
-                "has_key": True,
+                "base_url": r.base_url if keyless(r.provider, r.base_url) else None,
+                "has_key": bool(r.api_key),
+                "local": keyless(r.provider, r.base_url),
                 "legacy": True,
                 "models": [
                     {
@@ -334,9 +432,14 @@ def _adopt_legacy(db: Session, org_id: str) -> None:
     if db.scalar(select(LLMConnection.id).where(LLMConnection.org_id == org_id).limit(1)):
         return
     row = db.scalar(select(LLMSetting).where(LLMSetting.org_id == org_id))
-    if row is None or row.provider not in ("anthropic", "openai", "gemini") or not row.api_key_encrypted:
+    if row is None or row.provider not in ("anthropic", "openai", "gemini"):
         return
-    base = row.base_url if row.provider == "openai" else ""
+    if not row.api_key_encrypted and not keyless(row.provider, row.base_url):
+        return
+    default_url = get_settings().llm_base_url
+    base = (row.base_url or default_url) if row.provider == "openai" else ""
+    if server_of(row.provider, row.base_url or default_url) != server_of(row.provider, base):
+        return  # the list cannot hold this address, and the key must not be moved to another one
     conn = LLMConnection(org_id=org_id, provider=row.provider, base_url=base, api_key_encrypted=row.api_key_encrypted)
     db.add(conn)
     db.flush()
@@ -367,7 +470,7 @@ def _verify_new_models(db: Session, org_id: str, body: ConnectionIn, base: str, 
     for spec in body.models:
         if spec.model in known and not body.api_key.strip():
             continue  # already working; only its tier or price is changing
-        if not key:
+        if not key and not keyless(body.provider, base):
             continue  # the "key required" error below is clearer
         try:
             ping(LLMConfig(body.provider, spec.model, GEMINI_URL if body.provider == "gemini" else base, key, "org"))
@@ -388,9 +491,9 @@ def save_connection(body: ConnectionIn, p: Principal = Depends(current_principal
     if body.provider == "openai":
         base = body.base_url.strip() or "https://api.openai.com/v1"
         try:
-            validate_base_url(base)
+            validate_model_url(base)
         except JiraError as e:
-            raise HTTPException(400, str(e).replace("Jira URL", "Base URL")) from e
+            raise HTTPException(400, str(e)) from e
     conn = db.scalar(
         select(LLMConnection).where(
             LLMConnection.org_id == p.org_id, LLMConnection.provider == body.provider, LLMConnection.base_url == base
@@ -404,7 +507,7 @@ def save_connection(body: ConnectionIn, p: Principal = Depends(current_principal
         )
     )
     if conn is None:
-        if not body.api_key.strip():
+        if not body.api_key.strip() and not keyless(body.provider, base):
             raise HTTPException(400, "An API key is required for a new provider")
         conn = LLMConnection(org_id=p.org_id, provider=body.provider, base_url=base)
         db.add(conn)

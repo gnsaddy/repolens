@@ -2,6 +2,7 @@ export interface User { id: string; email: string; name: string; role: "admin" |
 export interface Repo {
   id: string; name: string; source: "local" | "git" | "docs"; url: string; default_branch: string; branch?: string; indexed_sha: string | null; web_url?: string; visibility?: "org" | "restricted";
   status: "pending" | "indexing" | "ready" | "error"; file_count: number; chunk_count: number; updated_at: string; last_error?: string | null;
+  last_checked_at?: string | null; check_error?: string | null; auto_check_hours?: number;
 }
 export interface EvidenceItem {
   type: "code" | "commit" | "caller" | "doc" | "test" | "pr";
@@ -121,7 +122,7 @@ export interface DocRow { id: string; path: string; size: number; updated_at: st
 
 export interface LLMSettings {
   provider: "heuristic" | "anthropic" | "openai" | "github-models"; model: string; base_url: string; has_key: boolean; source: "org" | "env";
-  input_price: number | null; output_price: number | null; offline: boolean; uses_github_token?: boolean; presets: Record<string, string[]>; embedding_provider: string;
+  input_price: number | null; output_price: number | null; offline: boolean; local?: boolean; uses_github_token?: boolean; presets: Record<string, string[]>; embedding_provider: string;
 }
 
 export interface PullRow { number: number; title: string; state: "open" | "closed" | "merged"; author: string; url: string; files: number; commits: number; jira_keys: string[]; labels: string[]; merged_at: string | null; created_at: string }
@@ -183,7 +184,7 @@ export interface CheckoutRow { path: string; repos: string[]; exists: boolean; b
 export interface StorageInfo { ttl_days: number; total_bytes: number; checkouts: CheckoutRow[] }
 export interface CleanupResult { removed: { path: string; repos: string[]; bytes: number }[]; freed_bytes: number; dry_run: boolean }
 export interface HeatResult { metric: string; label: string; max: number; values: Record<string, number>; raw: Record<string, number> }
-export interface RetrievalStatus { embedding_state?: { stale: boolean; message: string }; embedding: { provider: string; model: string; dimensions: number; offline: boolean }; rerank: { provider: string; model: string; configured: boolean; depth: number } }
+export interface RetrievalStatus { embedding_state?: { stale: boolean; message: string }; embedding: { provider: string; model: string; dimensions: number; offline: boolean; source?: "server" | "settings" }; rerank: { provider: string; model: string; configured: boolean; depth: number } }
 export interface OwnerRow { author: string; share: number; commits: number; lines: number; last_commit_at: string; files?: string[] }
 export interface OwnershipArea { area: string; owners: OwnerRow[]; bus_factor: number; commits: number; last_activity: string; risk: "ok" | "single_owner" | "stale_owner" }
 export interface OwnershipOverview { repo_id: string; repo: string; summary: { people: number; areas: number; bus_factor: number; areas_at_risk: number }; areas: OwnershipArea[]; people: { author: string; share: number; commits: number; last_commit_at: string; areas: string[] }[] }
@@ -208,7 +209,7 @@ export interface ModelList { provider: string; current: string; current_found: b
 
 export type Tier = "light" | "standard" | "strong";
 export interface RegModel { id: string; model: string; tier: Tier; enabled: boolean; input_price: number | null; output_price: number | null }
-export interface RegConnection { id: string; provider: string; base_url: string | null; has_key: boolean; legacy?: boolean; models: RegModel[] }
+export interface RegConnection { id: string; provider: string; base_url: string | null; has_key: boolean; local?: boolean; legacy?: boolean; models: RegModel[] }
 export interface PlanRow { kind: string; label: string; tier: Tier; model: string | null; provider: string | null; why: string }
 export interface ModelRegistry { connections: RegConnection[]; savings_mode: boolean; independent_review?: boolean; explorer?: boolean; plan: PlanRow[]; multi: boolean; active: number }
 export interface MemoryStats { enabled: boolean; entries: number; hits: number; tokens_saved: number; threshold: number; ttl_hours: number }
@@ -315,6 +316,14 @@ export interface MeasureRun {
   result: { cases: number; random_top3: number; retrieval: MeasureRates; investigation: MeasureRates; top3_ci95: [number, number] | null; caveats: string[]; rows: { commit: string; report: string; files: string[]; retrieval_rank: number | null; investigation_rank: number | null }[] } | null;
 }
 export interface MeasureList { items: MeasureRun[]; can_run: boolean }
+export interface SearchModelJob { status: "running" | "done" | "failed"; target?: string; done?: number; total?: number; error?: string; warning?: string }
+export interface SearchModelState { current: { provider: string; model: string; dim: number; source: "server" | "settings"; base_url: string }; default: { model: string; dim: number }; why_not: string; job: SearchModelJob | null }
+export interface CompareSide { model: string; top1: number; top3: number; top5: number; mrr: number; seconds: number }
+export interface CompareRun {
+  id: string; status: "running" | "completed" | "failed"; cases: number; error: string | null; started_at: string; finished_at: string | null;
+  result: { cases: number; current: CompareSide; candidate: CompareSide; better: number; worse: number; same: number; verdict: string; rows: { commit: string; report: string; current_rank: number | null; candidate_rank: number | null }[]; caveats: string[] } | null;
+}
+export interface CompareList { items: CompareRun[]; can_run: boolean }
 
 export interface SkillRow {
   id: string; name: string; title: string; description: string; body: string; tasks: string[]; repo_ids: string[]; repos: string[];

@@ -204,6 +204,8 @@ class Repository(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|indexing|ready|error
     file_count: Mapped[int] = mapped_column(Integer, default=0)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    check_error: Mapped[str | None] = mapped_column(Text, nullable=True)  # why the last check for changes failed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
@@ -762,6 +764,17 @@ class BitbucketConnection(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
+class SearchModel(Base):
+    """The search model an admin chose in the app, once for the whole server, and the latest change to it. An empty
+    `active` means the server's REPOLENS_EMBEDDING_* settings."""
+
+    __tablename__ = "search_model"
+    id: Mapped[str] = mapped_column(String(16), primary_key=True, default="server")
+    active: Mapped[dict] = mapped_column(JSON, default=dict)  # {base_url, model, dim}
+    job: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
 class EvalRun(Base):
     """A 'measure it on my repository' run: fix commits from the repo's own history become test questions."""
 
@@ -772,6 +785,7 @@ class EvalRun(Base):
     user_id: Mapped[str] = mapped_column(String(32), default="")
     status: Mapped[str] = mapped_column(String(20), default="running")  # running | completed | failed
     cases: Mapped[int] = mapped_column(Integer, default=10)
+    kind: Mapped[str | None] = mapped_column(String(10), nullable=True, default="measure")  # measure | compare
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

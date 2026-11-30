@@ -274,8 +274,10 @@ ADMIN_ONLY_READS = {
     "/api/metrics/system",
     "/api/repositories/storage",
     "/api/repositories/{repo_id}/access",
+    "/api/repositories/{repo_id}/measure/compare",  # comparing search models
     "/api/settings/llm/github-models/catalog",
     "/api/settings/llm/models",
+    "/api/settings/search-model",  # which search model is in use and how a change of it went
     "/api/settings/scim",
     "/api/settings/sso",
     "/api/settings/github-login",

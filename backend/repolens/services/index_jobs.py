@@ -7,14 +7,14 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import session_factory
 from ..models import Repository
 from ..telemetry import INDEX_RETRIES
-from . import gitops
+from . import check_errors, gitops
 from .indexer import branch_ref, clone_auth_for
 
 log = logging.getLogger("repolens.indexer")
@@ -80,7 +80,7 @@ def _again(repo_id: str, schedule: Callable[[str], None]) -> None:
 
 def changed(db: Session, repo: Repository) -> bool:
     """Whether the repository needs indexing again: it never finished, its last index failed, or its code moved on.
-    A repository that cannot be reached right now is left for the next pass."""
+    A repository that cannot be reached right now is left for the next pass, with the reason saved on it."""
     if repo.source == "docs":
         return False
     if repo.status in ("indexing", "pending"):  # running now, unless the server stopped in the middle long ago
@@ -88,22 +88,41 @@ def changed(db: Session, repo: Repository) -> bool:
         return datetime.now(UTC) - stamp > STUCK_AFTER
     if repo.status == "error" or not repo.indexed_sha:
         return True
+    auth = None
     try:
         if repo.source == "local":
             head = gitops.head_sha(str(Path(repo.url).expanduser().resolve()), branch_ref(repo))
         else:
-            head = gitops.remote_head(repo.url, repo.branch, clone_auth_for(db, repo.org_id, repo.url))
+            auth = clone_auth_for(db, repo.org_id, repo.url)
+            head = gitops.remote_head(repo.url, repo.branch, auth)
     except gitops.GitError as e:
-        log.info("could not check %s for changes: %s", repo.name, e)
+        log.info("could not check %s for changes: %s", repo.name, check_errors.safe_detail(str(e)))
+        _record_check(db, repo, check_errors.explain(str(e), repo.source, repo.url, repo.branch, auth is not None))
         return False
-    return bool(head) and head != repo.indexed_sha
+    if not head:  # the remote answered, but without the branch: the index would go stale without a word
+        what = f"branch {repo.branch}" if repo.branch else "default branch"
+        _record_check(db, repo, f"The repository did not report a commit for its {what}. It may be renamed or deleted.")
+        return False
+    _record_check(db, repo, None)
+    return head != repo.indexed_sha
+
+
+def _record_check(db: Session, repo: Repository, error: str | None) -> None:
+    """Save when the repository was checked and why it failed. `updated_at` is left alone: nothing was indexed."""
+    db.execute(
+        update(Repository)
+        .where(Repository.id == repo.id)
+        .values(last_checked_at=datetime.now(UTC), check_error=error, updated_at=Repository.updated_at)
+    )
+    db.commit()
 
 
 def daily_pass(db: Session, schedule: Callable[[str], None]) -> list[str]:
     """Queue an index for every repository that changed. Returns their names."""
     queued = []
-    for repo in db.scalars(select(Repository)):
-        if changed(db, repo):
+    for repo_id in list(db.scalars(select(Repository.id))):  # each check commits, so no cursor is held open
+        repo = db.get(Repository, repo_id)
+        if repo is not None and changed(db, repo):
             schedule(repo.id)
             queued.append(repo.name)
     if queued:

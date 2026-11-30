@@ -383,7 +383,7 @@ def _sig_history(db: Session, ci: ChangeInput) -> tuple[float, str, list]:
 
 def _sig_similar(db: Session, ci: ChangeInput) -> tuple[float, str, list]:
     text = ci.title + "\n" + " ".join(f.path for f in ci.files)
-    emb = Embedder()
+    emb = Embedder(db)
     qv = emb.embed([text])[0]
     past = list(
         db.scalars(

@@ -21,6 +21,7 @@ services:
     logging: *logging
     build: ./backend
     env_file: [{ path: .env, required: false }]
+    extra_hosts: ["host.docker.internal:host-gateway"]   # a model server on this machine (Linux needs this line)
     environment:
       REPOLENS_ENV: ${REPOLENS_ENV:-dev}
       REPOLENS_DATABASE_URL: postgresql+psycopg://repolens:${POSTGRES_PASSWORD:-repolens}@db:5432/repolens

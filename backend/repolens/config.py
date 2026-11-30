@@ -102,6 +102,10 @@ class Settings(BaseSettings):
     llm_model: str = "claude-sonnet-5-5"
     llm_base_url: str = "https://api.openai.com/v1"
     llm_api_key: str = ""
+    # Models on your own hardware. In production an address on this machine or a private network is refused unless it
+    # is listed here as host:port, comma separated (for example "host.docker.internal:11434").
+    local_model_hosts: str = ""
+    local_model_timeout_s: float = 600.0  # a model on a laptop can take minutes; hosted ones get two
     # Knowledge graph
     kg_semantic_threshold: float = 0.30  # min cosine for RELATED_TO edges
     kg_semantic_top_k: int = 3
