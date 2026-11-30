@@ -192,6 +192,8 @@ def index_repository(db: Session, repo_id: str, max_commits: int = 300) -> Index
         if search_models.effective(db).fingerprint != embedder.config.fingerprint:
             db.flush()  # the search model was changed while this ran: make this repository's vectors with the new one
             search_models.reembed_repo(db, repo.id)
+        if repo.source != "docs":  # the index reached the repository, so an earlier failed check no longer applies
+            repo.last_checked_at, repo.check_error = datetime.now(UTC), None
         if (
             embedding_state.recorded(db, repo.org_id) is None
         ):  # remember what made these vectors; a later change is flagged

@@ -268,7 +268,11 @@ next delay in `index_retry_delays` (default 60 s, then 300 s), with at most one 
 indexes again only if the repository is still in the error state. `main._auto_reindexer` runs `daily_pass` every `auto_reindex_hours` (24, first
 pass 15 minutes after start-up). `changed()` is true for a repository whose last index failed, that never finished, that has said "indexing" for
 over three hours (the server stopped), or whose branch head differs from `indexed_sha` (`gitops.remote_head`, a `git ls-remote`, for clones; the
-local branch head for local paths). One that cannot be reached is left for the next pass. The reason for a failure is `IndexRun.error`, attached
+local branch head for local paths). One that cannot be reached is left for the next pass. Each check saves
+`repositories.last_checked_at` and `check_error` without moving `updated_at`; a missing branch (no commit reported) counts as a failure.
+`services/check_errors.explain` turns what git said into a plain reason before it is stored: it repeats only the host or the local path,
+and an unrecognised error is quoted as one line with URL credentials, query strings, authorization headers and tokens removed. A check
+or an index that works clears it. The repository response carries both, and `auto_check_hours` for the card. The reason for a failed index is `IndexRun.error`, attached
 to the repository response as `last_error` (redacted, 300 characters) only while it is in the error state. The retention sweeper
 (`_retention_sweeper`) is started from the same lifespan; it had been written but never started, so the daily clean-up only ever ran from its
 manual endpoint.

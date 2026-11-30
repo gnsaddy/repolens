@@ -204,6 +204,8 @@ class Repository(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|indexing|ready|error
     file_count: Mapped[int] = mapped_column(Integer, default=0)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    check_error: Mapped[str | None] = mapped_column(Text, nullable=True)  # why the last check for changes failed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 

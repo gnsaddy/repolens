@@ -192,3 +192,94 @@ def test_reading_the_history_may_take_much_longer_than_other_git_calls(client, a
     assert captured["timeout"] == 120  # the default for any other caller is unchanged
     gitops.log("/nowhere", timeout=77)
     assert captured["timeout"] == 77
+
+
+def test_a_failed_check_is_shown_on_the_repository_and_cleared_when_a_check_works(client, auth, session, tmp_path):
+    d, r = make_repo(client, auth, tmp_path)
+
+    def listed():
+        return client.get("/api/repositories", headers=auth).json()[0]
+
+    first = listed()
+    assert first["check_error"] is None and first["last_checked_at"]  # indexing it counts as reaching it
+    assert first["auto_check_hours"] == 24
+    moved = d.rename(tmp_path / "moved")
+    assert jobs.daily_pass(session, lambda _: None) == []
+    bad = listed()
+    assert "does not exist on this server" in bad["check_error"] and str(d) in bad["check_error"]
+    assert bad["last_checked_at"] > first["last_checked_at"] and bad["status"] == "ready"
+    assert bad["updated_at"] == first["updated_at"]  # a check is not an index
+    assert client.get(f"/api/repositories/{r['id']}", headers=auth).json()["check_error"] == bad["check_error"]
+    moved.rename(d)
+    jobs.daily_pass(session, lambda _: None)
+    good = listed()
+    assert good["check_error"] is None and good["last_checked_at"] > bad["last_checked_at"]
+    assert good["updated_at"] == first["updated_at"]
+
+
+def test_a_successful_index_clears_a_failed_check(client, auth, session, tmp_path):
+    _, r = make_repo(client, auth, tmp_path)
+    repo = session.get(Repository, r["id"])
+    repo.check_error = "The server could not connect to example.com."
+    session.commit()
+    assert client.post(f"/api/repositories/{r['id']}/index", headers=auth).status_code == 202
+    after = client.get(f"/api/repositories/{r['id']}", headers=auth).json()
+    assert after["status"] == "ready" and after["check_error"] is None
+
+
+@pytest.mark.parametrize("answer", ["", "raise"])
+def test_a_remote_that_cannot_be_checked_never_saves_a_credential(client, auth, session, tmp_path, monkeypatch, answer):
+    from repolens.services import gitops
+
+    _, r = make_repo(client, auth, tmp_path)
+    repo = session.get(Repository, r["id"])
+    repo.source, repo.url, repo.branch = "git", "https://example.com/acme/orders.git", "dev"
+    session.commit()
+
+    def head(*a):
+        if answer == "raise":
+            raise gitops.GitError("fatal: could not read Username for 'https://bob:hunter2secret@example.com': ")
+        return answer
+
+    monkeypatch.setattr(gitops, "remote_head", head)
+    monkeypatch.setattr(jobs, "clone_auth_for", lambda *a: "Authorization: Basic c2VjcmV0")
+    assert jobs.changed(session, repo) is False
+    session.expire_all()
+    saved = session.get(Repository, r["id"]).check_error
+    assert ("saved access token for example.com was rejected" if answer else "branch dev") in saved
+    assert "hunter2secret" not in saved and "c2VjcmV0" not in saved
+
+
+@pytest.mark.parametrize(
+    ("source", "url", "token", "error", "expected"),
+    [
+        ("git", "https://github.com/a/b.git", True, "fatal: could not read Username for 'https://github.com': terminal prompts disabled", "saved access token for github.com was rejected"),
+        ("git", "https://bitbucket.org/a/b.git", False, "fatal: could not read Username for 'https://bitbucket.org': terminal prompts disabled", "no saved token"),
+        ("git", "git@github.com:a/b.git", False, "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nand the repository exists.", "github.com refused the SSH key"),
+        ("git", "https://github.com/a/b.git", False, "remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found", "was not found on github.com"),
+        ("git", "https://git.example.com/a.git", False, "fatal: unable to access 'x': Could not resolve host: git.example.com", "could not connect to git.example.com"),
+        ("git", "https://git.example.com/a.git", False, "checking the repository timed out", "took too long"),
+        ("local", "/srv/gone", False, "fatal: cannot change to '/srv/gone': No such file or directory", "folder /srv/gone does not exist on this server"),
+        ("local", "/srv/x", False, "fatal: ambiguous argument 'refs/heads/dev': unknown revision or path", "branch dev was not found"),
+        ("local", "/srv/x", False, "fatal: detected dubious ownership in repository at '/srv/x'", "safe.directory"),
+    ],
+)  # fmt: skip
+def test_each_common_cause_of_a_failed_check_is_explained(source, url, token, error, expected):
+    from repolens.services import check_errors
+
+    assert expected in check_errors.explain(error, source, url, "dev", token)
+
+
+def test_an_unknown_git_error_is_quoted_without_tokens_or_credentials():
+    from repolens.services import check_errors
+
+    token = "ghp_" + "a" * 36
+    said = check_errors.explain(
+        "warning: noise\nfatal: odd failure at 'https://x-access-token:s3cr3tvalue@host.example/a.git?access_token=abc123def' "
+        f"Authorization: Bearer opaque0token {token}",
+        "git",
+        "https://host.example/a.git",
+    )
+    assert said.startswith("Git reported: fatal: odd failure at 'https://host.example/a.git'")
+    for secret in ("s3cr3tvalue", "abc123def", "opaque0token", token, "noise"):
+        assert secret not in said
