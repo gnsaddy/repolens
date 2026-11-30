@@ -10,7 +10,7 @@ spec:
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: web
-          image: ghcr.io/OWNER/repolens-web:latest
+          image: ghcr.io/gnsaddy/repolens-web
           ports: [{ containerPort: 8080 }]
           env: [{ name: API_UPSTREAM, value: "http://api:8000" }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }

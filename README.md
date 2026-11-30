@@ -182,8 +182,10 @@ Tests: `pytest` (SQLite) and `REPOLENS_TEST_DATABASE_URL=postgresql+psycopg://..
 
 ## Deploy
 
-* Kubernetes: `deploy/k8s` (kustomize). Create the secret from `secret.example.yaml` first, set the image owner/host,
-  then `kubectl apply -k deploy/k8s`. Uses default-deny NetworkPolicies, non-root pods, read-only root FS.
+* Kubernetes: `deploy/k8s` (kustomize). Create the secret from `secret.example.yaml` first (make `REPOLENS_SECRET_KEY`
+  as shown in `.env.example`) and set your host name, then `kubectl apply -k deploy/k8s`. It uses the published images
+  at the version in `deploy/k8s/kustomization.yaml`; a new version's images exist only after it is merged, CI passes on
+  `main` and CD publishes them. A fork changes the image owner there. Not yet tried on a real cluster for this version. Uses default-deny NetworkPolicies, non-root pods, read-only root FS.
   The API waits for PostgreSQL before it migrates and starts (init container), the database has a patient startup probe for slow
   disks, and git clones over SSH (port 22) are allowed in addition to HTTPS. To try it on a local cluster (MicroK8s, kind), push
   the two images to a registry the cluster can reach, point `images:` in an overlay at them, create the secret, and apply; the
