@@ -8,7 +8,7 @@
 
 ![An investigation: the likely root cause with its file and line, the commit that changed it, a confidence score and the checked citations](docs/images/investigation.png)
 
-<sub>The screenshots use small invented repositories. This investigation ran with no language model.</sub>
+<sub>The screenshots use small invented repositories, with no language model connected.</sub>
 
 **New here?** Try the [quick start](#quick-start) or the [five-minute quickstart](docs/quickstart.md). **Contributing?** See [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -26,7 +26,13 @@
 | Score how risky a change is and which tests to run | **Change Risk** |
 | Keep documentation current, and find who to ask | **DeepMind Wiki** and **Ownership** |
 
+![Ask: a question about an orders API, answered with its routes, files and line numbers, each marked with a source](docs/images/ask.png)
+
+<sub>With no language model, Ask shows the most relevant passages and says that this is not a written answer.</sub>
+
 ![The Graph page: three repositories, with dashed lines showing which function or package of one uses another](docs/images/graph.png)
+
+![Change Risk: one commit scored 16 out of 100, with each signal behind the score and the tests to run](docs/images/change-risk.png)
 
 **Under the hood:** code, documents, commits, pull requests and tickets go into one hybrid index and a knowledge graph. When models are connected they are routed by how hard the task is, repeated questions can be answered from a local memory, and retrieved context is condensed before it reaches a model. The [architecture guide](docs/architecture.md) explains how it works, [features](docs/features.md) lists what is implemented, and [`evals/`](evals/README.md) holds the benchmark.
 
@@ -57,7 +63,8 @@ Everything left of the model router runs on your own machine without calling any
 ## Highlights
 
 * **Investigations** from a bug report, a CI log or a Jira ticket: ranked causes with cited code, commits and pull requests, an error-against-code reading (KeyError, None, index, divide-by-zero), human review, and reports you approve before they reach Jira.
-* **Agent** (off until an admin turns it on): investigates failed CI runs, reviews new pull requests (needs a model), drafts updates for stale wiki pages, and answers `/repolens review` or `/repolens ask <question>` in a pull request comment. It writes to GitHub only when an admin approves a drafted comment from the Inbox. It has daily limits, a pause and a token budget. So far it has not been tested with GitHub delivering to a public address.
+* **Agent**: works by itself when CI fails, a pull request opens or a wiki page goes stale, and only drafts ([how it works](#the-autonomous-agent)).
+* **Agent personas**: six specialists that review your code and quote the lines behind each finding ([the six](#agent-personas)).
 * **Jira**: read tickets and comments in the app, run an analysis of what was tried and what is unknown, then investigate with those signals.
 * **Local models**: run Gemma, Llama, Qwen or another model with Ollama, LM Studio or any OpenAI compatible server; no key needed, and testing warns when the server cuts long prompts ([details](docs/features.md#local-models-ollama-lm-studio-and-others)).
 * **Local search models**: try an embedding model on your own server, compare it with the current one on your repository's past bug fixes, and switch from Settings ([details](docs/features.md#a-local-search-model-chosen-in-the-app)).
@@ -74,7 +81,69 @@ Everything left of the model router runs on your own machine without calling any
 
 ![The Inventory tab: environment variables grouped by the file that reads them, with line numbers](docs/images/inventory.png)
 
+<p align="center"><img src="docs/images/local-model.png" width="420" alt="The dialog that connects a local language model: Ollama chosen, its address filled in and no API key needed"></p>
+
+<p align="center"><sub>Connecting a local model. So far this has been tested only with stand-in servers, not a real Ollama or LM Studio.</sub></p>
+
+## The autonomous agent
+
+The **Agent** starts work by itself when something happens, so nobody has to paste a log or ask for a review. **It is autonomous in starting and doing the work, not in acting on it:** what it makes waits for a person. It is off until an admin turns it on, for one repository or for all of them.
+
+```mermaid
+flowchart LR
+  F[A CI run fails]:::s --> W
+  P[A pull request opens]:::s --> W
+  C[A /repolens command]:::s --> W
+  D[A wiki page goes stale]:::s --> W
+  W[Agent<br/>checks the rule, limits and budget] --> R[Investigates, reviews<br/>or drafts]
+  R --> I[Investigations, Inbox<br/>and wiki proposals]
+  I --> H{A person decides}
+  H -->|admin posts a comment| G[GitHub]
+  H -->|a person approves an edit| K[Wiki page]
+  classDef s fill:#eef,stroke:#99c
+```
+
+| When | What the agent does | Needs a model? |
+|---|---|---|
+| A GitHub Actions run fails | Reads up to three failed job logs, masks secrets and starts up to three investigations | No. Without one the report is evidence only |
+| A pull request is opened, reopened or taken out of draft | The Developer and the Security auditor review up to ten changed files and leave a draft comment, which says what was not reviewed | Yes |
+| An owner, member or collaborator writes `/repolens review` or `/repolens ask <question>` | Reviews the pull request, or answers from the repository's index, as a draft comment | Yes |
+| A wiki page describes code that changed | Drafts an update for the page | No. Without one the draft comes from a template |
+| Once a day | Lists pages that have been stale for more than two weeks (at most once a week per repository) | No |
+
+**What keeps it in bounds**
+
+* **It writes to GitHub only when an admin posts a drafted comment** from the Inbox. It merges nothing, and a wiki page changes only when a person approves the edit.
+* **Limits and controls:** a daily limit, an optional daily token budget, pause and cancel.
+* **A record of every run:** why it started, what it read and what it did. Starts are written to the audit log.
+* **It has no access of its own:** it runs with the access of the admin who saved the rule, and stops if that person is no longer an admin.
+
+**To set it up:** connect GitHub, set `REPOLENS_GITHUB_WEBHOOK_SECRET`, and point a repository webhook at `<your URL>/api/webhooks/github` with the **Workflow runs**, **Pull requests** and **Issue comments** events (the stale page jobs need no webhook). GitHub must be able to reach that address. **So far it has not been tested with GitHub delivering to a public address.** Details are in [features](docs/features.md#automations-investigate-a-failed-ci-run-by-itself).
+
+![The Agent page: the five things that start it, the steps of each, and the Inbox where drafts wait](docs/images/agent.png)
+
+## Agent personas
+
+A persona is a specialist you ask yourself: pick one, a repository and what to look at, and it reads the code that matches. The agent uses two of them, the Developer and the Security auditor, on pull requests. Personas **need a language model**.
+
+| Persona | Looks for | Can also describe the repository as |
+|---|---|---|
+| **Security auditor** | Ways the code could be attacked, reported only when it can say what input reaches the risk | A threat model |
+| **Test engineer** | Behaviour with no test, with proposed tests | A test plan |
+| **Architect** | Dependencies pointing the wrong way, cycles and leaking internals, including use by other repositories | A design overview |
+| **Developer** | Logic errors, unhandled errors, races and changes that would break callers | A code walkthrough |
+| **Dependency reviewer** | Supply chain risk in dependency and build files. It cannot look up security advisories | Review only |
+| **Documentation checker** | Places where the docs and the code disagree | Review only |
+
+* **Every finding quotes the code it is about** (the Documentation checker usually quotes the doc line). A finding whose quote is not really there is dropped, and the page says how many.
+* **Nothing is run.** A finding is a lead to check, not proof, and no findings does not mean there is nothing to find.
+* **A review is private** to the person who asked for it until they share it, and it shows the tokens and estimated cost.
+
+![Agent personas: choosing a specialist, with what each one reads for](docs/images/personas.png)
+
 ## DeepMind Wiki
+
+![DeepMind Wiki: an architecture page with a summary, its sections, the pages that link to it and a warning about a broken link](docs/images/wiki.png)
 
 Open **DeepMind Wiki** in the sidebar to add READMEs, text files, web URLs, Confluence, Jira, Slack, Notion, Google Docs or SharePoint (Sources tab, optionally re-synced on a schedule), then browse, ask, explore concepts, check documentation health, review drift alerts and approve suggested edits. See [docs/features.md](docs/features.md#deepmind-wiki). To try Confluence without an instance: `python -m repolens.devtools.fake_confluence --port 8099 --token demo-token --email demo@example.com` (loopback URLs are accepted only when `REPOLENS_ENV=dev`).
 
