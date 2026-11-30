@@ -189,6 +189,8 @@ def index_repository(db: Session, repo_id: str, max_commits: int = 300) -> Index
         repo.chunk_count = kept + written
         repo.status = "ready"
         run.status = "completed"
+        if repo.source != "docs":  # the index reached the repository, so an earlier failed check no longer applies
+            repo.last_checked_at, repo.check_error = datetime.now(UTC), None
         if (
             embedding_state.recorded(db, repo.org_id) is None
         ):  # remember what made these vectors; a later change is flagged

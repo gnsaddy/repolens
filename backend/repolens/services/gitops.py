@@ -187,8 +187,8 @@ def remote_head(url: str, branch: str = "", auth_header: str | None = None) -> s
         )
     except subprocess.TimeoutExpired as e:
         raise GitError("checking the repository timed out") from e
-    if r.returncode != 0:
-        raise GitError(r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "could not reach the repository")
+    if r.returncode != 0:  # all of it: over SSH the cause is not on the last line
+        raise GitError(r.stderr.strip() or "could not reach the repository")
     first = r.stdout.splitlines()[0].split()[0] if r.stdout.strip() else ""
     return first if re.fullmatch(r"[0-9a-f]{40,64}", first) else ""
 

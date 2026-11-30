@@ -155,6 +155,19 @@ in-memory history is a few hundred small samples for the Insights page).
 - **Automatic quality check:** after an index finishes and something changed, saved questions run once (free, no model). Tune with
   `REPOLENS_AUTO_QUALITY_CHECKS` (true) and `REPOLENS_AUTO_QUALITY_DELAY_S` (120).
 
+## When a repository is not being checked for changes
+
+The first check runs 15 minutes after the server starts, then every `REPOLENS_AUTO_REINDEX_HOURS` (24; 0 turns checks off). The timer
+is not saved, so each restart starts it again: a server restarted more often than every 15 minutes never checks. When a check fails,
+the repository card shows why and the index stays as it was.
+
+| The card says (git said) | What to do |
+|---|---|
+| The saved access token was rejected (`could not read Username ... terminal prompts disabled`) | Connect GitHub or Bitbucket again under Settings. The saved token is sent to its host even for a public repository, so a bad token also stops public ones. |
+| Asked for a sign in and there is no saved token (the same git message) | Connect the account, and check the address: a host can answer this way for a repository that does not exist. |
+| The folder does not exist on this server (`cannot change to <path>`) | Fix the path. In Docker, mount the folder into the API container. |
+| Git will not read the folder (`dubious ownership`) | Add the folder to `safe.directory` for the user that runs the API. |
+
 ## Retention and deleting data
 
 A daily job removes what is no longer useful: remembered answers past their lifetime, feedback older than 365 days, audit events older
