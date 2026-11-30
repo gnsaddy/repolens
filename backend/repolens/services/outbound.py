@@ -20,6 +20,7 @@ from ..models import (
     WikiSource,
 )
 from . import llm_router
+from .search_models import effective
 
 PROVIDER_HOST = {
     "anthropic": "api.anthropic.com",
@@ -95,16 +96,19 @@ def list_outbound(db: Session, org_id: str) -> dict:
             )
 
     # embeddings and reranking
-    if s.embedding_provider != "hash":
+    embedding = effective(db)
+    if embedding.provider != "hash":
         items.append(
             _item(
                 "embedding",
                 "Embedding service",
                 "embedding",
-                _host(s.embedding_base_url),
+                _host(embedding.base_url),
                 ["the text of every document and code chunk when indexing", "every question you search with"],
-                "Server setting REPOLENS_EMBEDDING_*",
-                f"Model: {s.embedding_model}",
+                "Settings → AI & search → Local search model"
+                if embedding.source == "settings"
+                else "Server setting REPOLENS_EMBEDDING_*",
+                f"Model: {embedding.model}",
             )
         )
     if s.rerank_provider == "api" and s.rerank_base_url:

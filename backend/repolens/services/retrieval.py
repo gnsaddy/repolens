@@ -98,7 +98,7 @@ def search_chunks(
     mode: str = "hybrid",
     rerank: str | None = None,
 ) -> list[Hit]:
-    embedder = embedder or Embedder()
+    embedder = embedder or Embedder(db)
     terms = query_terms(query)
     if not terms:
         return []
@@ -194,7 +194,7 @@ def search_changes(
     k: int = 10,
     embedder: Embedder | None = None,
 ) -> list[tuple[Change, float]]:
-    embedder = embedder or Embedder()
+    embedder = embedder or Embedder(db)
     terms = set(query_terms(query))
     if not terms:
         return []
@@ -228,7 +228,7 @@ def search_memory(
     min_score: float = 0.25,
     scope=None,
 ) -> list[tuple[MemoryEntry, float]]:
-    embedder = embedder or Embedder()
+    embedder = embedder or Embedder(db)
     qvec = embedder.embed([query])[0]
     rows = db.scalars(select(MemoryEntry).where(MemoryEntry.org_id == org_id, MemoryEntry.kind == "incident")).all()
     if scope is not None and scope.restricted:  # recall only memories derived entirely from repositories in scope

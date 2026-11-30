@@ -290,6 +290,15 @@ class LLMCheckIn(BaseModel):
     model: str = Field(default="", max_length=100, pattern=r"^[\w.:/\-]*$")  # blank = just list the models
 
 
+class SearchModelListIn(BaseModel):
+    base_url: str = Field(min_length=1, max_length=500)
+
+
+class SearchModelIn(BaseModel):
+    base_url: str = Field(min_length=1, max_length=500)
+    model: str = Field(min_length=1, max_length=100, pattern=r"^[\w.:/\-]+$")
+
+
 class LLMSettingIn(BaseModel):
     provider: str = Field(pattern="^(heuristic|anthropic|openai|github-models|gemini)$")
     model: str = Field(default="", max_length=100, pattern=r"^[\w.:/\-]*$")

@@ -9,9 +9,19 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import Principal, current_principal
 from ..models import LLMConnection, LLMModel, LLMSetting
-from ..schemas import ConnectionIn, IndependentReviewIn, LLMCheckIn, LLMSettingIn, ModelPatch, RoutingIn, SkillIn
+from ..schemas import (
+    ConnectionIn,
+    IndependentReviewIn,
+    LLMCheckIn,
+    LLMSettingIn,
+    ModelPatch,
+    RoutingIn,
+    SearchModelIn,
+    SearchModelListIn,
+    SkillIn,
+)
 from ..security import decrypt_secret, encrypt_secret, redact_secrets
-from ..services import answer_memory, embedding_state, llm_router, retention
+from ..services import answer_memory, embedding_state, llm_router, retention, search_models
 from ..services import outbound as outbound_svc
 from ..services.access import scope_for
 from ..services.jira import JiraError
@@ -80,13 +90,15 @@ def outbound(p: Principal = Depends(current_principal), db: Session = Depends(ge
 def retrieval_status(p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
     """Read-only view of how search is configured on this server (set with REPOLENS_* environment variables)."""
     s = get_settings()
+    embedding = search_models.effective(db)
     return {
         "embedding_state": embedding_state.status(db, p.org_id),
         "embedding": {
-            "provider": s.embedding_provider,
-            "model": "local-hash-v1" if s.embedding_provider == "hash" else s.embedding_model,
-            "dimensions": s.embedding_dim,
-            "offline": s.embedding_provider == "hash",
+            "provider": embedding.provider,
+            "model": embedding.model,
+            "dimensions": embedding.dim,
+            "offline": embedding.provider == "hash",
+            "source": embedding.source,
         },
         "rerank": {
             "provider": s.rerank_provider,
@@ -99,6 +111,67 @@ def retrieval_status(p: Principal = Depends(current_principal), db: Session = De
             "depth": s.rerank_depth,
         },
     }
+
+
+# --------------------------------------------------------------------------------------- the local search model
+def _admin(p: Principal) -> None:  # a read an admin page polls: a plain check, so polling does not fill the audit log
+    if p.role != "admin":
+        raise HTTPException(403, "Only admins can see how the search model is set up")
+
+
+@router.get("/search-model")
+def get_search_model(p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    _admin(p)
+    return search_models.view(db)
+
+
+@router.post("/search-model/list")
+def list_search_models(
+    body: SearchModelListIn, p: Principal = Depends(current_principal), db: Session = Depends(get_db)
+):
+    """The models a local server has, with those that look like embedding models first."""
+    authorize(db, p, "llm.test", "search-models")
+    try:
+        url = search_models.check_url(body.base_url)
+        found = list_models(LLMConfig("openai", "", url, "", "org"))
+    except (search_models.SearchModelError, RuntimeError) as e:
+        return {"ok": False, "error": str(e)[:300]}
+    return {"ok": True, "models": sorted((m["id"] for m in found), key=lambda m: ("embed" not in m.lower(), m))}
+
+
+@router.post("/search-model/test")
+def test_search_model(body: SearchModelIn, p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    authorize(db, p, "llm.test", f"search-model-{body.model}")
+    try:
+        return {"ok": True, **search_models.probe(body.base_url, body.model)}
+    except search_models.SearchModelError as e:
+        return {"ok": False, "error": str(e)[:300]}
+
+
+def _start_switch(db: Session, p: Principal, choice: dict | None) -> dict:
+    try:
+        search_models.start_switch(db, p.user_id, choice, get_settings().run_jobs_inline)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+    return search_models.view(db)
+
+
+@router.post("/search-model/switch", status_code=202)
+def switch_search_model(body: SearchModelIn, p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    """Make every stored vector again with a local model, then use it. It is tested first."""
+    authorize(db, p, "llm.configure", "search-model", model=body.model)
+    try:
+        choice = search_models.probe(body.base_url, body.model)
+    except search_models.SearchModelError as e:
+        raise HTTPException(400, str(e)) from None
+    return _start_switch(db, p, choice)
+
+
+@router.post("/search-model/reset", status_code=202)
+def reset_search_model(p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    """Go back to the server's own REPOLENS_EMBEDDING_* settings, making every vector again."""
+    authorize(db, p, "llm.configure", "search-model-reset")
+    return _start_switch(db, p, None)
 
 
 @router.get("/llm")

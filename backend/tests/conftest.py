@@ -38,6 +38,7 @@ def session():
     s = db.session_factory()()
     yield s
     s.close()
+    db.get_engine().dispose()  # each test makes its own engine: without this, a long PostgreSQL run runs out
 
 
 @pytest.fixture

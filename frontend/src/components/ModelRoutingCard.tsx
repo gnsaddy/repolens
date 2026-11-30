@@ -23,7 +23,7 @@ export default function ModelRoutingCard({ admin }: { admin: boolean }) {
   const ask = useConfirm();
   const { data } = useQuery({ queryKey: ["model-registry"], queryFn: () => api<ModelRegistry>("/settings/models") });
   const [open, setOpen] = useState(false);
-  const put = (d: ModelRegistry) => qc.setQueryData(["model-registry"], d);
+  const put = (d: ModelRegistry) => { qc.setQueryData(["model-registry"], d); qc.invalidateQueries({ queryKey: ["outbound"] }); };
   const savings = useMutation({ mutationFn: (v: boolean) => api<ModelRegistry>("/settings/routing", { method: "PUT", json: { savings_mode: v } }), onSuccess: put });
   const review = useMutation({ mutationFn: (v: boolean) => api<ModelRegistry>("/settings/review", { method: "PUT", json: { enabled: v } }), onSuccess: put });
   const explorer = useMutation({ mutationFn: (v: boolean) => api<ModelRegistry>("/settings/explorer", { method: "PUT", json: { enabled: v } }), onSuccess: put });

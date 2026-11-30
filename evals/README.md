@@ -136,8 +136,8 @@ valid questions); at 15% it wrongly refuses 25% of re-worded questions and catch
 
 **Default:** it stays the local hash embedder, because the default has to work with nothing installed and nothing sent out. To use
 a model, set `REPOLENS_EMBEDDING_PROVIDER=openai` with the base URL, model and dimension, then run
-`python -m repolens.devtools.reembed` (resizes the vector columns, clears the answer memory and marks repositories for
-re-indexing). Settings → AI & search warns when the stored vectors came from a different model.
+`python -m repolens.devtools.reembed` (makes every stored vector again from the stored text, resizing the columns if
+needed, and clears the answer memory). Settings → AI & search warns when the stored vectors came from a different model.
 
 ## Real bugs from a repository's own history (`bugs` suite)
 

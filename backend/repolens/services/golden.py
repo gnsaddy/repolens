@@ -40,7 +40,7 @@ def fingerprint(db: Session, org: str) -> dict:
         "index": _h([(r.id, r.indexed_sha, r.chunk_count) for r in repos]),
         "skills": _h([(s.id, s.updated_at.timestamp() if s.updated_at else 0) for s in skills]),
         "pipeline": answer_memory.PIPELINE,
-        "embedding": _h(embedding_state.current()),
+        "embedding": _h(embedding_state.current(db)),
     }
 
 

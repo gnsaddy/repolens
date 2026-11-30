@@ -11,7 +11,10 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
+
+from sqlalchemy import select
 
 from ..metrics import mean, mrr, recall_at_k, wilson
 
@@ -96,17 +99,19 @@ def _investigation_files(inv) -> list[str]:
     return seen
 
 
-def run(repo_path: str, limit: int = 20, investigate: bool = True) -> dict:
+def run(repo_path: str, limit: int = 20, investigate: bool = True, spec=None) -> dict:
+    """`spec` is the embedder to measure (the local hash one by default). No language model is called either way."""
     from ... import db
     from ...config import get_settings
-    from ...models import Organization, Repository, User
+    from ...models import IndexRun, Organization, Repository, User
     from ...security import hash_password
-    from ...services import indexer, retrieval
+    from ...services import embeddings, indexer, retrieval
     from ...services.embeddings import Embedder
     from ...services.investigations import create_investigation, run_investigation
     from .embedders import HASH
 
-    HASH.apply()
+    (spec or HASH).apply()
+    started = time.time()
     os.environ["REPOLENS_LLM_PROVIDER"] = "heuristic"  # never a hosted model, whatever the environment says
     get_settings.cache_clear()
     repo_path = str(Path(repo_path).expanduser().resolve())
@@ -124,6 +129,9 @@ def run(repo_path: str, limit: int = 20, investigate: bool = True) -> dict:
     s.add(user)
     s.commit()
     embedder = Embedder()
+    # every case indexes the repository again: ask a model server for each text only once
+    embeddings.RUN_CACHE = {}
+    skipped, why_skipped = 0, ""
     rows, r_ranks, i_ranks, rand3 = [], [], [], []
     for n, c in enumerate(cases):
         dest = str(work / f"snap{n}")
@@ -134,6 +142,9 @@ def run(repo_path: str, limit: int = 20, investigate: bool = True) -> dict:
         indexer.index_repository(s, repo.id, max_commits=100)
         s.refresh(repo)
         if repo.status != "ready":
+            skipped += 1
+            failed = s.scalars(select(IndexRun.error).where(IndexRun.repo_id == repo.id)).first()
+            why_skipped = failed or why_skipped
             continue
         order = _files_in_order(
             retrieval.search_chunks(s, org.id, c["query"], [repo.id], k=40, embedder=embedder, rerank="lexical")
@@ -177,8 +188,12 @@ def run(repo_path: str, limit: int = 20, investigate: bool = True) -> dict:
             f"{prefix}top3_ci95": [round(lo, 3), round(hi, 3)],
         }
 
+    embeddings.RUN_CACHE = None
     out = {
         "cases": n,
+        "seconds": round(time.time() - started, 1),
+        "not_indexed": skipped,
+        "not_indexed_why": why_skipped[:300],
         "random_top3": round(mean(rand3), 3) if rand3 else 0.0,
         **(block(r_ranks, "retrieval_") if n else {}),
     }

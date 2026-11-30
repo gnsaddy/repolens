@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import Change, CodeChunk, Document, IndexRun, Repository
 from ..security import redact_stored
-from . import embedding_state, gitops, inventory, routes, usage
+from . import embedding_state, gitops, inventory, routes, search_models, usage
 from .embeddings import Embedder
 from .graph import build_repo_graph
 from .links import web_base
@@ -158,8 +158,8 @@ def index_repository(db: Session, repo_id: str, max_commits: int = 300) -> Index
     repo.status = "indexing"
     db.commit()
     s = get_settings()
-    embedder = Embedder()
     try:
+        embedder = Embedder(db)
         files: Iterable[tuple[str, str]]
         if repo.source == "docs":
             files, sha = _doc_files(db, repo)
@@ -189,6 +189,9 @@ def index_repository(db: Session, repo_id: str, max_commits: int = 300) -> Index
         repo.chunk_count = kept + written
         repo.status = "ready"
         run.status = "completed"
+        if search_models.effective(db).fingerprint != embedder.config.fingerprint:
+            db.flush()  # the search model was changed while this ran: make this repository's vectors with the new one
+            search_models.reembed_repo(db, repo.id)
         if (
             embedding_state.recorded(db, repo.org_id) is None
         ):  # remember what made these vectors; a later change is flagged

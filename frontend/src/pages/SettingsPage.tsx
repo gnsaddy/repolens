@@ -14,6 +14,7 @@ import QualityPanel from "@/components/QualityPanel";
 import SkillsPanel from "@/components/SkillsPanel";
 import OutboundCard from "@/components/OutboundCard";
 import ModelRoutingCard, { MemoryCard } from "@/components/ModelRoutingCard";
+import SearchModelCard from "@/components/SearchModelCard";
 import { Badge, PageHeader } from "@/components/ui";
 import { api, type ModelRegistry, type RetrievalStatus } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -47,6 +48,7 @@ export default function SettingsPage() {
             <ModelRoutingCard admin={admin} />
             <MemoryCard admin={admin} />
             <RetrievalCard />
+            {admin && <SearchModelCard />}
           </div>)}
       </div>
       <section aria-label="About RepoLens AI" className="mt-10 flex max-w-4xl flex-wrap items-center gap-4 rounded-xl border border-line p-4">
@@ -70,11 +72,11 @@ function RetrievalCard() {
   const { data } = useQuery({ queryKey: ["retrieval-status"], queryFn: () => api<RetrievalStatus>("/settings/retrieval") });
   if (!data) return null;
   return (
-    <ConnectionCard icon={SearchCheck} tint="emerald" title="Search quality" description="How results are found and ranked. Set with environment variables on the server (REPOLENS_EMBEDDING_* and REPOLENS_RERANK_*)."
-      status={<span className={cn("inline-flex items-center gap-2 rounded-full px-3 py-1 caption-4", TINTS.slate)}><ShieldCheck className="h-3 w-3" />{data.embedding.offline ? "runs offline" : "uses a hosted embedder"}</span>}>
+    <ConnectionCard icon={SearchCheck} tint="emerald" title="Search quality" description="How results are found and ranked. Server defaults come from environment variables (REPOLENS_EMBEDDING_* and REPOLENS_RERANK_*)."
+      status={<span className={cn("inline-flex items-center gap-2 rounded-full px-3 py-1 caption-4", TINTS.slate)}><ShieldCheck className="h-3 w-3" />{data.embedding.offline ? "runs offline" : data.embedding.source === "settings" ? "uses a local model" : "uses an embedding service"}</span>}>
       {data.embedding_state?.stale && <p role="alert" className="mb-3 rounded-lg bg-amber-50 p-3 body-6 text-amber-900">{data.embedding_state.message} An admin can run <code>python -m repolens.devtools.reembed</code> on the server.</p>}
       <dl className="grid gap-4 body-6 sm:grid-cols-2">
-        <div><dt className="caption-5 text-muted">Embeddings</dt><dd className="font-medium">{data.embedding.model} <Badge tone={data.embedding.offline ? "gray" : "brand"}>{data.embedding.offline ? "offline" : data.embedding.provider}</Badge></dd>
+        <div><dt className="caption-5 text-muted">Embeddings</dt><dd className="font-medium">{data.embedding.model} <Badge tone={data.embedding.offline ? "gray" : "brand"}>{data.embedding.offline ? "offline" : data.embedding.source === "settings" ? "local" : data.embedding.provider}</Badge></dd>
           <dd className="caption-5 text-muted">{data.embedding.dimensions} dimensions{data.embedding.offline ? " · works without internet; an embedding model finds reworded questions better (see evals/README)" : ""}</dd></div>
         <div><dt className="caption-5 text-muted">Reranker</dt><dd className="font-medium">{data.rerank.provider === "none" ? "Off" : data.rerank.model} {!data.rerank.configured && <Badge tone="amber">no endpoint set</Badge>}</dd>
           <dd className="caption-5 text-muted">{data.rerank.provider === "none" ? "Enable with REPOLENS_RERANK_PROVIDER" : `rescores the top ${data.rerank.depth} results of every search`}</dd></div>

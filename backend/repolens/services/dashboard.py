@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -208,7 +208,13 @@ def build(db: Session, org: str, user_id: str, role: str, scope: Scope) -> dict:
         "asked": bool(db.scalar(select(func.count()).select_from(ChatThread).where(ChatThread.user_id == user_id))),
         "measured": bool(
             db.scalar(
-                select(func.count()).select_from(EvalRun).where(EvalRun.org_id == org, EvalRun.status == "completed")
+                select(func.count())
+                .select_from(EvalRun)
+                .where(
+                    EvalRun.org_id == org,
+                    EvalRun.status == "completed",
+                    or_(EvalRun.kind.is_(None), EvalRun.kind == "measure"),
+                )
             )
         ),
     }

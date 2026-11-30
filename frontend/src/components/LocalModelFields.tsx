@@ -15,15 +15,24 @@ export const DEFAULT_LOCAL_URL: string = SERVERS[0][2];
 
 export const LOCAL_KEY_HELP = "Leave empty unless your server asks for a key. A key saved for another service is never sent to it.";
 
-export default function LocalModelFields({ url, onUrl }: { url: string; onUrl: (v: string) => void }) {
+/** Which local server, and its address as the RepoLens server reaches it. */
+export function LocalServerPicker({ url, onUrl }: { url: string; onUrl: (v: string) => void }) {
   const server = SERVERS.find(([, , u]) => u && u === url)?.[0] ?? "other";
   return (
-    <div className="space-y-3">
+    <>
       <label className="block"><Label>Model server</Label>
         <select className={selectCls} value={server} onChange={(e) => onUrl(SERVERS.find(([id]) => id === e.target.value)?.[2] ?? "")}>
           {SERVERS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select></label>
       <label className="block"><Label>Server address</Label><Input aria-label="Server address" value={url} onChange={(e) => onUrl(e.target.value)} placeholder="http://localhost:8000/v1" /></label>
+    </>
+  );
+}
+
+export default function LocalModelFields({ url, onUrl }: { url: string; onUrl: (v: string) => void }) {
+  return (
+    <div className="space-y-3">
+      <LocalServerPicker url={url} onUrl={onUrl} />
       <p className="rounded-lg bg-slate-50 p-3 caption-5 text-muted">
         Start the server and download a model there first (for example <code>ollama pull gemma3</code>). The address is the one the RepoLens server uses: if RepoLens runs in Docker, use <code>host.docker.internal</code> in place of <code>localhost</code>. In production, whoever runs RepoLens must also allow the address in <code>REPOLENS_LOCAL_MODEL_HOSTS</code>. Small models can give weaker investigations and reviews than large hosted ones.
       </p>

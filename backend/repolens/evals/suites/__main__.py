@@ -8,6 +8,7 @@ The API key (if any) is read from the environment variable named by --embed-key-
 import argparse
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from . import bugs, docs, memory, routing
@@ -57,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--repo", default="", help="bugs suite: a local git repository whose fix commits become test cases")
     ap.add_argument("--cases", type=int, default=20)
+    ap.add_argument("--no-investigate", action="store_true", help="bugs suite: measure search only")
     ap.add_argument("--rerank", default="lexical", choices=["none", "lexical"])
     ap.add_argument("--out", default="")
     ap.add_argument("--baseline", default="")
@@ -64,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="exit 1 if a metric is worse than the baseline")
     a = ap.parse_args(argv)
     spec = (
-        HASH
+        replace(HASH, dim=a.embed_dim)
         if a.embedder == "hash"
         else EmbedderSpec(
             a.name or a.embed_model,
@@ -87,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     if "bugs" in wanted:
         if not a.repo:
             ap.error("--suite bugs needs --repo PATH")
-        res["bugs"] = bugs.run(a.repo, a.cases)
+        res["bugs"] = bugs.run(a.repo, a.cases, investigate=not a.no_investigate, spec=spec)
     print(json.dumps(res, indent=2))
     if a.out:
         Path(a.out).mkdir(parents=True, exist_ok=True)

@@ -28,7 +28,7 @@ class EmbedderSpec:
             os.environ["REPOLENS_EMBEDDING_MODEL"] = self.model
             os.environ["REPOLENS_EMBEDDING_API_KEY"] = os.environ.get(self.api_key_env, "") if self.api_key_env else ""
         get_settings.cache_clear()
-        answer_memory._embed_cached.cache_clear()
+        answer_memory.clear_embed_cache()
 
 
 HASH = EmbedderSpec()

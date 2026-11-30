@@ -123,6 +123,7 @@ Run the model server (Ollama, LM Studio, vLLM) where the API can reach it, then 
 * **Production:** set `REPOLENS_LOCAL_MODEL_HOSTS`, for example `host.docker.internal:11434`. In Kubernetes also allow the traffic in the network policy.
 * **Slow hardware:** raise `REPOLENS_LOCAL_MODEL_TIMEOUT_S` (default 600) together with the proxy's read timeout (`proxy_read_timeout` in `frontend/nginx.conf`, or the ingress annotation; both 660).
 * **Context window:** set it to 16,000 tokens or more where the model and memory allow.
+* **Search model:** an embedding model is a second, separate choice (Settings, AI and search, **Local search model**). Changing it holds every new vector in memory before the swap (about 60 MB for 20,000 chunks of 768 numbers, plus overhead). On PostgreSQL a change of size resizes columns, so the database user must own the tables; take a backup first. With several API replicas the choice applies to all of them at once, but the progress of a change is tracked by the replica that runs it.
 
 ## Logs: size and rotation
 
@@ -170,7 +171,9 @@ in it>` shows what is there; add `--yes` to delete. Take a backup first. It cann
 
 Images run `alembic upgrade head` on start, so deploying a new image migrates the database. Take a backup first
 (`kubectl create job --from=cronjob/postgres-backup`), and read the **Upgrade notes** in `changelog/` for the versions you skip.
-Changing the embedding model needs `python -m repolens.devtools.reembed` (see `evals/README.md`).
+After changing `REPOLENS_EMBEDDING_*`, run `python -m repolens.devtools.reembed` (`--dry-run` shows what it would use). It computes new vectors from the stored text and swaps them in one transaction; nothing is cloned or indexed again. A model chosen in Settings overrides these variables until an admin returns to the server default.
+
+**If you ran the reembed tool of 0.2.4 or earlier**, unchanged code chunks and older commits kept no vector (PostgreSQL) or the old model's vector (SQLite) after the re-index that followed. Running the tool once more repairs this.
 
 ## Versions and releases
 The app is at **v0.2.5**. The number lives in `backend/repolens/__init__.py` (`VERSION_LABEL`, with the same number as `__version__` for packaging), `frontend/src/lib/version.ts` and `frontend/package.json`; `tests/test_version.py` fails if they disagree. `GET /healthz` returns it (`{"status": "ok", "version": "v0.2.5"}`), which is the quickest way to see what a server runs. To make a version: work on a branch named after it (`0.2.5`), change the number in those places (and the changelog file, which is named after it), commit, open a pull request into `main` and merge it once CI passes; CI then runs on `main` and the CD workflow publishes the images at that version. Push a tag with the same number, for example `v0.2.5`, only when you also want to deploy to a cluster. The deploy workflow (`cd.yml`) only starts on tags shaped like `vMAJOR.MINOR.PATCH`, so a tag such as `v0.2-beta` publishes nothing.

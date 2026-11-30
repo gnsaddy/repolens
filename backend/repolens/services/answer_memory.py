@@ -9,7 +9,6 @@ person's answer is never served to someone with different access.
 import hashlib
 import json
 from datetime import UTC, timedelta
-from functools import lru_cache
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -19,15 +18,23 @@ from ..models import AnswerMemory, Document, Repository, _now
 from . import embeddings, usage
 from .access import Scope
 
-
-@lru_cache(maxsize=512)
-def _embed_cached(text: str, model: str) -> tuple[float, ...]:
-    return tuple(embeddings.Embedder().embed([text])[0])
+_vectors: dict[tuple, tuple[float, ...]] = {}  # (model, question) -> vector
+_VECTORS_KEPT = 512
 
 
-def _embed(text: str) -> list[float]:
+def clear_embed_cache() -> None:
+    _vectors.clear()
+
+
+def _embed(db: Session | None, text: str) -> list[float]:
     """Embed a question once per process: repeats and the lookup-then-store pair cost one embedding, not two."""
-    return list(_embed_cached(text, embeddings.Embedder().model))
+    embedder = embeddings.Embedder(db)
+    key = (embedder.config.fingerprint, text)
+    if key not in _vectors:
+        if len(_vectors) >= _VECTORS_KEPT:
+            _vectors.pop(next(iter(_vectors)))
+        _vectors[key] = tuple(embedder.embed([text])[0])
+    return list(_vectors[key])
 
 
 _STOP = frozenset(
@@ -99,7 +106,7 @@ def lookup(
     ).all()
     if not rows:
         return None
-    qv, qw = _embed(query), _words(query)
+    qv, qw = _embed(db, query), _words(query)
     best, score = None, 0.0
     for r in rows:
         if r.source_state.get("fp") != fp or not r.embedding:
@@ -135,7 +142,7 @@ def similar(
         return []
     s = get_settings()
     cutoff = _now() - timedelta(hours=s.answer_memory_ttl_hours)
-    qv, qw = _embed(query), _words(query)
+    qv, qw = _embed(db, query), _words(query)
     out = []
     for r in db.scalars(
         select(AnswerMemory).where(
@@ -179,7 +186,7 @@ def remember(db: Session, org: str, kind: str, query: str, key: str, fp: str, an
             kind=kind,
             scope_key=key,
             query=query[:2000],
-            embedding=_embed(query),
+            embedding=_embed(db, query),
             answer=answer,
             source_state={"fp": fp},
             tokens=tokens,
@@ -272,7 +279,7 @@ def browse(
     rows = _visible(db, org, scope, admin)
     if not q.strip():
         return [_view(r) for r in rows[:limit]]
-    qv, qw = _embed(q), _words(q)
+    qv, qw = _embed(db, q), _words(q)
     ranked: list[tuple[float, str, AnswerMemory]] = []
     for r in rows:
         cos, jac = _similarity(qv, qw, r)

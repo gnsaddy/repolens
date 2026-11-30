@@ -44,7 +44,7 @@ def run(spec: EmbedderSpec = HASH) -> dict:
     spec.apply()
     feats = []
     for a, b, want in _pairs():
-        cos = cosine(am._embed(a), am._embed(b))
+        cos = cosine(am._embed(None, a), am._embed(None, b))
         wa, wb = am._words(a), am._words(b)
         jac = len(wa & wb) / len(wa | wb) if wa and wb else 0.0
         feats.append((cos, jac, want))

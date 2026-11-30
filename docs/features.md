@@ -366,7 +366,7 @@ The **Gaps** tab lists questions *you* asked that your sources could not answer 
 
 On **Repositories**, a repository's **Measure** button tests RepoLens against that repository's own history. It takes recent bug-fix commits (message says fix/resolve, 1–4 source files changed), uses the commit message as the question with file names hidden, rebuilds the index as it was just before the fix, and checks whether the files the fix changed are among the top 1, 3 and 5 suggestions. The result shows the three rates, a 95% range for top 3, what random picking would score, a per-fix table of hits and misses, and the caveats (tidy commit messages, small sample, no language model involved).
 
-It runs in a separate process on your server: nothing is downloaded, no model is called and no code leaves the machine. One run at a time per workspace; 5, 10 or 15 fix commits; runs are kept so you can compare after re-indexing. `POST/GET /api/repositories/{id}/measure`, policy action `repo.measure` (members), migration 0022.
+It runs in a separate process on your server: nothing is downloaded, no model is called and no code leaves the machine. It always measures the built in offline search model, whichever search model is in use; to measure another, run a comparison (see Comparing two search models). One run at a time per workspace; 5, 10 or 15 fix commits; runs are kept so you can compare after re-indexing. `POST/GET /api/repositories/{id}/measure`, policy action `repo.measure` (members), migration 0022.
 
 ## Getting started guide
 
@@ -456,14 +456,36 @@ Settings → AI & search starts with a panel listing every service this server s
 
 - **Evaluation suites** (`python -m repolens.evals.suites`, `make eval`): document question answering, answer-memory matching and model routing, scored offline against a recorded baseline. CI fails when a metric gets worse. See `evals/README.md` for the suites and the embedder comparison.
 - **Was this helpful?** Every answer has thumbs up and down (a thumbs-down asks what was wrong). Insights shows the share of helpful answers, and admins can export rated questions (`GET /api/feedback/export`) to grow the evaluation sets.
-- **Embedding changes are noticed:** the server remembers which model made the stored vectors; Settings warns when the configuration no longer matches, and `python -m repolens.devtools.reembed` prepares the database for the new model.
+- **Embedding changes are noticed:** the server remembers which model made the stored vectors; Settings warns when the configuration no longer matches, and `python -m repolens.devtools.reembed` makes every stored vector again with the configured model.
 - **Server load** (Insights, admins): CPU, memory, network and API request rate and latency, live.
 
 ## Search quality: embeddings and reranking
 
-- **Embeddings:** the default is an offline hash embedder (no network, deterministic). Set `REPOLENS_EMBEDDING_PROVIDER=openai` with `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL` and `EMBEDDING_API_KEY` to use any OpenAI-compatible embedding service, including code-specific models. Set `EMBEDDING_SEND_DIMENSIONS=false` for providers that reject the `dimensions` field. `EMBEDDING_DIM` must match the model, and a re-index is needed after changing it.
+- **Embeddings:** the default is an offline hash embedder (no network, deterministic). Set `REPOLENS_EMBEDDING_PROVIDER=openai` with `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL` and `EMBEDDING_API_KEY` to use any OpenAI-compatible embedding service, including code-specific models. Set `EMBEDDING_SEND_DIMENSIONS=false` for providers that reject the `dimensions` field. `EMBEDDING_DIM` must match the model; after changing any of these run `python -m repolens.devtools.reembed`. A model on a local server can also be chosen in the app (below).
 - **Reranking:** after hybrid search fuses vectors and keywords, the top `RERANK_DEPTH` (30) candidates are re-scored. `lexical` (default) is offline: BM25 over the candidates, query-term proximity and identifier matches, blended with the fused score. `api` calls any Cohere/Jina/Voyage-style `/rerank` endpoint (`RERANK_BASE_URL`, `RERANK_MODEL`, `RERANK_API_KEY`) and falls back to the fused order if the service is down. `none` turns it off.
-- Settings shows what is active (read-only). The benchmark has configurations with and without the reranker; see `evals/README.md` for what it does and does not show.
+- The **Search quality** card shows what is active. The benchmark has configurations with and without the reranker; see `evals/README.md` for what it does and does not show.
+
+## A local search model, chosen in the app
+
+**Settings → AI & search → Local search model** (admins) changes the model behind search by meaning to an embedding model on your own server (Ollama, LM Studio, vLLM and the like), without editing server settings. This is not the model that writes answers.
+
+1. **List and test.** Give the server's address, list its models (names containing "embed" come first), and test one. The test embeds two short texts and shows the size of the vectors and the time taken. Download the model in the server first; RepoLens downloads nothing.
+2. **Compare** (optional but advised). Pick a repository and run its past bug fixes with the model in use and with the new one (below).
+3. **Use this model.** After a confirmation, every stored vector (code chunks, commits, remembered incidents) is made again from the text already in the database, so nothing is cloned or indexed again. Search keeps using the old model while this runs, then everything is swapped in one step, and the graph's "related to" links are rebuilt. Remembered answers are cleared. If anything fails first, nothing changes and the card says why. **Return to the server default** does the same in reverse.
+
+* **Local servers only.** The address must be on this machine or a private network, because every piece of indexed code and every search is sent to it. The production allow list (`REPOLENS_LOCAL_MODEL_HOSTS`) applies, when choosing and every time the model is used. No key is sent. A hosted embedding service stays a server setting.
+* **One choice for the whole server.** Workspaces share one search index, so the app changes it only when the server has exactly one workspace. Otherwise the card says so, and the person who runs the server uses `REPOLENS_EMBEDDING_*` and the reembed tool. A comparison still works.
+* **Limits.** Vectors of at most 2,000 numbers (the most the PostgreSQL index takes). It does not start while a repository is being indexed. On PostgreSQL, writes wait during the final swap, and if open work keeps it from getting its lock for 60 seconds it gives up with nothing changed. A change interrupted by a restart is reported as failed after 15 minutes and can be started again.
+* **If the server stops,** searches and indexing fail with a message that says the search model server could not be reached. RepoLens does not quietly fall back to another model.
+* **Not tuned per model.** The similarity threshold (`REPOLENS_VECTOR_MIN_SIMILARITY`) and the graph's related link threshold stay as the server sets them. Another model may suit other values.
+
+`/api/settings/search-model` (and `/list`, `/test`, `/switch`, `/reset`), policy actions `llm.test` and `llm.configure` (admins), migration 0041. Tested with a fake embedding server on SQLite and PostgreSQL; not yet tried with a real embedding model.
+
+## Comparing two search models on your repository
+
+In the same window, **Run comparison** takes up to 15 of a repository's past bug fix commits (as **Measure** does) and asks, for the model in use and for the one being tried, whether search finds the files each fix changed. It shows the share found in the top 1, 3 and 5 and the time for each model, how many fixes did better, worse or the same, each fix's rank under both, and the caveats. With the same number better and worse it says there is no clear difference.
+
+It runs in separate processes with throwaway databases, so the live index is not touched. It measures search only: no investigation runs and no language model is called. Each model is asked for each text once per run, although every case indexes the repository again. Fixes that only one model could be tested on are left out and named. Each model has an hour. One measurement or comparison runs at a time per workspace. Admins only, since the repository's code is sent to the model server. `POST/GET /api/repositories/{id}/measure/compare`. A few bug fixes are a small sample: treat the result as a hint.
 
 ## Branches, clones and disk
 

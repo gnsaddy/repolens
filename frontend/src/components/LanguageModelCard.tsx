@@ -37,7 +37,7 @@ export default function LanguageModelCard({ admin }: { admin: boolean }) {
     onSuccess: (r) => setNote(r.ok ? { ok: true, text: `Replied in ${r.latency_ms} ms (${r.input_tokens} input tokens)` } : { ok: false, text: r.error ?? "Failed" }),
     onError: (e) => setNote({ ok: false, text: (e as Error).message }),
   });
-  const reset = useMutation({ mutationFn: () => api<LLMSettings>("/settings/llm", { method: "DELETE" }), onSuccess: (d) => { qc.setQueryData(["llm-settings"], d); setNote(null); toast("Language model disconnected"); } });
+  const reset = useMutation({ mutationFn: () => api<LLMSettings>("/settings/llm", { method: "DELETE" }), onSuccess: (d) => { qc.setQueryData(["llm-settings"], d); for (const key of ["outbound", "model-registry"]) qc.invalidateQueries({ queryKey: [key] }); setNote(null); toast("Language model disconnected"); } });
   const on = !!data && !data.offline;
 
   return (
@@ -92,7 +92,7 @@ function Wizard({ data, onDone }: { data?: LLMSettings; onDone: () => void }) {
   const testModel = () => check.mutate(model, { onSuccess: (r) => setPing(r) });
   const save = useMutation({
     mutationFn: () => api<LLMSettings>("/settings/llm", { method: "PUT", json: { provider: apiProvider(provider), model, base_url: baseUrl, api_key: apiKey, input_price: input === "" ? null : Number(input), output_price: output === "" ? null : Number(output) } }),
-    onSuccess: (d) => { qc.setQueryData(["llm-settings"], d); toast(`Using ${model}`); onDone(); },
+    onSuccess: (d) => { qc.setQueryData(["llm-settings"], d); for (const key of ["outbound", "model-registry"]) qc.invalidateQueries({ queryKey: [key] }); toast(`Using ${model}`); onDone(); },
   });
   const step = ping?.ok ? 3 : models || manual ? 2 : 1;
   const filtered = (models ?? []).filter((m) => `${m.id} ${m.name}`.toLowerCase().includes(filter.toLowerCase()));

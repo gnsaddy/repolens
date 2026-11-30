@@ -45,6 +45,7 @@ from .api import (
 from .config import get_settings
 from .db import create_all, get_engine
 from .middleware import EdgeGuard
+from .services.search_models import SearchModelError
 from .telemetry import job_failed, job_ok, register_job, setup_logging, setup_telemetry
 
 
@@ -297,6 +298,10 @@ def create_app() -> FastAPI:
         wiki.router,
     ):
         app.include_router(r)
+
+    @app.exception_handler(SearchModelError)
+    async def search_model_unavailable(request, exc):  # say what failed instead of a bare server error
+        return JSONResponse({"detail": str(exc)}, status_code=503)
 
     @app.middleware("http")
     async def protect_metrics(request, call_next):  # optional bearer token for the Prometheus endpoint
