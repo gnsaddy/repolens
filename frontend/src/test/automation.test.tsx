@@ -79,7 +79,7 @@ describe("two switches, one for each thing the agent does", () => {
   it("shows both, off until turned on, each with its own count", async () => {
     open();
     const ci = await screen.findByLabelText("Investigate CI failures");
-    const pr = screen.getByLabelText("Review new pull requests");
+    const pr = screen.getByLabelText("Review pull requests");
     expect(ci).toHaveTextContent("2 in the last day");
     expect(within(ci).getByLabelText("Investigate failures of shop")).toBeChecked();
     expect(within(pr).getByLabelText("Review pull requests of shop")).not.toBeChecked();
@@ -89,7 +89,7 @@ describe("two switches, one for each thing the agent does", () => {
 
   it("saves a pull request rule with its event, limit and branch choice", async () => {
     const puts = open();
-    const pr = await screen.findByLabelText("Review new pull requests");
+    const pr = await screen.findByLabelText("Review pull requests");
     await userEvent.click(within(pr).getByLabelText("Review pull requests of Every repository"));
     const limit = within(pr).getByLabelText("Daily limit for Every repository (pr_review)");
     await userEvent.clear(limit);
@@ -157,7 +157,7 @@ describe("try again, run anyway, review again", () => {
 
   it("saves the review new commits option on a pull request rule only", async () => {
     const puts = open();
-    const pr = await screen.findByLabelText("Review new pull requests");
+    const pr = await screen.findByLabelText("Review pull requests");
     const ci = screen.getByLabelText("Investigate CI failures");
     expect(within(ci).queryByLabelText(/Review again after new commits/)).toBeNull();
     await userEvent.click(within(pr).getByLabelText("Review again after new commits of Every repository"));
@@ -179,7 +179,9 @@ describe("review when a pull request is merged", () => {
 
   it("saves the switch on a pull request rule only", async () => {
     const puts = open();
-    const pr = await screen.findByLabelText("Review new pull requests");
+    const pr = await screen.findByLabelText("Review pull requests");
+    expect(pr).toHaveTextContent("Review new commits too (needs a webhook)");
+    expect(pr).toHaveTextContent("reviewing merged ones needs none");
     expect(within(screen.getByLabelText("Investigate CI failures")).queryByLabelText(/Review merged pull requests/)).toBeNull();
     await userEvent.click(within(pr).getByLabelText("Review merged pull requests of Every repository"));
     await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
@@ -190,29 +192,29 @@ describe("review when a pull request is merged", () => {
   it("will not offer the switch when the running server is older than the page", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => (String(input).endsWith("/automations") ? json({ ...overview, merge_check: undefined }) : json({}, 404)));
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter><AutomationPanel /></MemoryRouter></FeedbackProvider></QueryClientProvider>);
-    const pr = await screen.findByLabelText("Review new pull requests");
+    const pr = await screen.findByLabelText("Review pull requests");
     expect(within(pr).getByLabelText("Review merged pull requests of Every repository")).toBeDisabled();
     expect(within(pr).getByRole("alert")).toHaveTextContent("needs a newer server");
   });
 
   it("says how often GitHub is asked once a rule reviews merges", async () => {
     panel({ every_seconds: 60, at: null, problems: [] }, true);
-    const pr = await screen.findByLabelText("Review new pull requests");
+    const pr = await screen.findByLabelText("Review pull requests");
     expect(pr).toHaveTextContent("asks GitHub for merged pull requests every 60 seconds. Not checked yet");
   });
 
   it("shows why the check failed, and that it is off when the server turned it off", async () => {
     panel({ every_seconds: 60, at: "2026-01-01T00:00:00Z", problems: ["shop: GitHub returned 403"] }, true);
-    expect(await within(await screen.findByLabelText("Review new pull requests")).findByRole("alert")).toHaveTextContent("shop: GitHub returned 403");
+    expect(await within(await screen.findByLabelText("Review pull requests")).findByRole("alert")).toHaveTextContent("shop: GitHub returned 403");
     cleanup();
     vi.restoreAllMocks();
     panel({ every_seconds: 0, at: null, problems: [] }, true);
-    expect(await within(await screen.findByLabelText("Review new pull requests")).findByRole("alert")).toHaveTextContent("turned off on this server");
+    expect(await within(await screen.findByLabelText("Review pull requests")).findByRole("alert")).toHaveTextContent("turned off on this server");
   });
 
   it("says nothing about the check while no rule reviews merges", async () => {
     panel({ every_seconds: 60, at: null, problems: [] }, false);
-    expect(await screen.findByLabelText("Review new pull requests")).not.toHaveTextContent("asks GitHub for merged");
+    expect(await screen.findByLabelText("Review pull requests")).not.toHaveTextContent("asks GitHub for merged");
   });
 });
 

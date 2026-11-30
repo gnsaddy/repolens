@@ -34,13 +34,13 @@ export default function GitHubConnection() {
   const local = LOCAL.test(window.location.hostname);
   const newest = w?.deliveries.find((d) => d.event !== "selftest");
   const refused = newest && (newest.outcome === "rejected" || newest.outcome === "error");
-  const state = !w ? null : refused ? { tone: "red", text: `The latest delivery was refused ${timeAgo(newest.at)}` } : w.last_delivery_at ? { tone: "green", text: `GitHub reached RepoLens ${timeAgo(w.last_delivery_at)}` } : !w.secret_set ? { tone: "red", text: "No webhook secret is set on the server" } : { tone: "amber", text: "Waiting for the first delivery from GitHub" };
+  const state = !w ? null : refused ? { tone: "red", text: `The latest delivery was refused ${timeAgo(newest.at)}` } : w.last_delivery_at ? { tone: "green", text: `Signed delivery received ${timeAgo(w.last_delivery_at)}` } : !w.secret_set ? { tone: "red", text: "No webhook secret is set on the server" } : { tone: "amber", text: "Waiting for the first delivery from GitHub" };
   return (
     <Card aria-label="GitHub connection">
       <CardTitle icon={PlugsConnected} right={state && <Badge tone={state.tone as "green" | "red" | "amber"}>{state.text}</Badge>}>GitHub connection</CardTitle>
       {q.isLoading ? <Spinner /> : !w ? <ErrorNote error={q.error} /> : (
         <div className="space-y-4">
-          <p className="caption-5 text-muted">The agent starts when GitHub sends a signed message to RepoLens. In the repository on GitHub open Settings, Webhooks, Add webhook and fill in:</p>
+          <p className="caption-5 text-muted">A webhook lets GitHub tell RepoLens at once about opened pull requests, new commits, failed CI runs, comment commands and pushes. Reviewing merged pull requests does not need one. To add it, in the repository on GitHub open Settings, Webhooks, Add webhook and fill in:</p>
           <ol className="list-decimal space-y-1 pl-6 caption-5 text-muted">
             <li>Payload URL: <code className="rounded bg-slate-50 px-1 text-ink">{url}</code> <button type="button" className="inline-flex items-center gap-1 text-brand hover:underline" onClick={() => { void navigator.clipboard?.writeText(url); toast("Copied"); }}><Copy className="h-3 w-3" aria-hidden />Copy</button></li>
             <li>Content type: <code className="rounded bg-slate-50 px-1 text-ink">application/json</code></li>
@@ -51,7 +51,7 @@ export default function GitHubConnection() {
           {local && <p className="rounded-lg bg-amber-50 p-3 caption-5 text-ink">This page is on {window.location.hostname}, which GitHub cannot reach. Use the address the server has on the internet, or a tunnel to this machine, as the Payload URL.</p>}
           <div className="flex flex-wrap items-center gap-3">
             <Button size="sm" variant="outline" disabled={test.isPending || !w.secret_set} onClick={() => test.mutate()}>Check the receiver</Button>
-            <span className="caption-5 text-muted">Signs a test message with the server's secret and runs it through the same path. It cannot show that GitHub reaches you: only a delivery below can.</span>
+            <span className="caption-5 text-muted">Signs a test message with the server's secret and runs it through the same path. It cannot show that GitHub reaches you. Any other message signed with this secret is listed as a delivery, even one you send yourself, because RepoLens cannot tell it from GitHub's.</span>
           </div>
           {test.error ? <ErrorNote error={test.error} /> : null}
           {w.deliveries.length ? <ul aria-label="Deliveries" className="divide-y divide-line">{w.deliveries.map((d) => <Row key={d.id} d={d} />)}</ul> : <Empty>Nothing has arrived yet. After the webhook is added, GitHub sends a ping at once.</Empty>}

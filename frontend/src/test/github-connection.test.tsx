@@ -50,7 +50,9 @@ describe("GitHub connection", () => {
   it("shows what GitHub sent, with the reason a delivery was refused", async () => {
     show(working);
     const card = await screen.findByLabelText("GitHub connection");
-    expect(await within(card).findByText(/GitHub reached RepoLens/)).toBeInTheDocument();
+    expect(await within(card).findByText(/Signed delivery received/)).toBeInTheDocument();
+    expect(card).not.toHaveTextContent("GitHub reached RepoLens"); // a signature does not say who sent it
+    expect(card).toHaveTextContent("Reviewing merged pull requests does not need one");
     const list = within(card).getByRole("list", { name: "Deliveries" });
     expect(list).toHaveTextContent("pull_request · opened");
     expect(list).toHaveTextContent("acme/shop");
@@ -62,7 +64,7 @@ describe("GitHub connection", () => {
     show(refusedFirst);
     const card = await screen.findByLabelText("GitHub connection");
     expect(await within(card).findByText(/The latest delivery was refused/)).toBeInTheDocument();
-    expect(within(card).queryByText(/GitHub reached RepoLens/)).toBeNull();
+    expect(within(card).queryByText(/Signed delivery received/)).toBeNull();
   });
 
   it("checks the receiver and says it is not from GitHub", async () => {

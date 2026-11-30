@@ -1,7 +1,7 @@
 """Commands written in a pull request comment: `/repolens review` and `/repolens ask <question>`.
 
 Only a person GitHub says is the repository's owner, a member of its organisation or a collaborator can use them, and a
-bot never can. They run under the same rule as reviews of new pull requests (the "Review new pull requests" switch, its
+bot never can. They run under the same rule as reviews of new pull requests (the "Review pull requests" switch, its
 daily limit, the pause and the token budget), and like everything the agent makes they end as a draft in the Inbox: the
 answer is posted on the pull request only when an admin approves it."""
 
