@@ -93,7 +93,7 @@ function AddModels({ data, onDone }: { data: ModelRegistry; onDone: (d: ModelReg
   const [results, setResults] = useState<Record<string, { ok: boolean; text: string; warning?: string }>>({});
   const [testing, setTesting] = useState(false);
   const local = provider === LOCAL;
-  const stored = data.connections.some((c) => c.provider === apiProvider(provider) && !c.legacy && c.has_key && !!c.local === local && (!local || c.base_url === baseUrl));
+  const stored = data.connections.some((c) => c.provider === apiProvider(provider) && !c.legacy && c.has_key && !!c.local === local && (apiProvider(provider) !== "openai" || c.base_url === (baseUrl.trim() || "https://api.openai.com/v1")));
   const ready = local ? !!baseUrl : !!apiKey || stored;
   const check = useMutation({
     mutationFn: () => api<{ ok: boolean; error?: string; models?: { id: string }[] }>("/settings/llm/check", { method: "POST", json: { provider: apiProvider(provider), api_key: apiKey, base_url: baseUrl, model: "" } }),

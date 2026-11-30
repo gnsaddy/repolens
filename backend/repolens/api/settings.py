@@ -28,6 +28,7 @@ from ..services.jira import JiraError
 from ..services.llm import (
     CHAT_PROVIDERS,
     GEMINI_URL,
+    OPENAI_URL,
     LLMClient,
     LLMConfig,
     LLMUnavailable,
@@ -36,6 +37,8 @@ from ..services.llm import (
     list_models,
     ping,
     resolve_config,
+    server_key,
+    server_of,
 )
 from ..services.local_models import keyless, validate_model_url
 from ..services.policy import authorize
@@ -192,11 +195,19 @@ def put_llm(body: LLMSettingIn, p: Principal = Depends(current_principal), db: S
         row = LLMSetting(org_id=p.org_id)
         db.add(row)
     local = keyless(body.provider, body.base_url)
-    if local and not body.api_key and (row.provider, row.base_url) != (body.provider, body.base_url):
-        row.api_key_encrypted = ""  # a key saved for another service must not follow to this server
-    existing_key = bool(row.api_key_encrypted) or bool(get_settings().llm_api_key)
+    default_url = get_settings().llm_base_url  # what a blank address means
+    new_url = body.base_url or default_url
+    moved = bool(row.api_key_encrypted) and not body.api_key
+    moved = moved and server_of(row.provider, row.base_url or default_url) != server_of(body.provider, new_url)
+    if moved:
+        row.api_key_encrypted = ""  # a key saved for another server must not follow to this one
+    existing_key = bool(row.api_key_encrypted) or bool(server_key(body.provider, new_url))
     github_ok = body.provider == "github-models" and bool(github_token(db, p.org_id))
     if body.provider != "heuristic" and not body.api_key and not existing_key and not github_ok and not local:
+        if moved:
+            raise HTTPException(
+                400, "The saved key is for a different server, so it was not reused. Paste the key for this one."
+            )
         raise HTTPException(
             400,
             "Connect GitHub first (or paste a token) to use GitHub Models"
@@ -229,8 +240,8 @@ def _scrub(text: str, key: str) -> str:
 
 
 def _stored_key(db: Session, org_id: str, provider: str, base_url: str = "") -> str:
-    """The key already saved for this provider: in the multi-model registry, else the single legacy setting."""
-    base = "" if provider != "openai" else base_url
+    """The key already saved for this provider and server: in the multi-model registry, else the single setting."""
+    base = "" if provider != "openai" else base_url or OPENAI_URL  # the list stores the address in full
     conn = db.scalar(
         select(LLMConnection).where(
             LLMConnection.org_id == org_id, LLMConnection.provider == provider, LLMConnection.base_url == base
@@ -239,9 +250,10 @@ def _stored_key(db: Session, org_id: str, provider: str, base_url: str = "") -> 
     if conn is not None and conn.api_key_encrypted:
         return decrypt_secret(conn.api_key_encrypted)
     stored = resolve_config(db, org_id)
-    if keyless(provider, base_url) and stored.base_url.rstrip("/") != base_url.rstrip("/"):
-        return ""
-    return stored.api_key if stored.provider == provider else ""
+    # `check` uses the official address when none is typed, so compare with that and not with the server's default
+    target = base_url if provider == "openai" else ""
+    same = stored.provider == provider and server_of(provider, target) == server_of(provider, stored.base_url)
+    return stored.api_key if same else ""
 
 
 @router.post("/llm/check")
@@ -424,7 +436,10 @@ def _adopt_legacy(db: Session, org_id: str) -> None:
         return
     if not row.api_key_encrypted and not keyless(row.provider, row.base_url):
         return
-    base = row.base_url if row.provider == "openai" else ""
+    default_url = get_settings().llm_base_url
+    base = (row.base_url or default_url) if row.provider == "openai" else ""
+    if server_of(row.provider, row.base_url or default_url) != server_of(row.provider, base):
+        return  # the list cannot hold this address, and the key must not be moved to another one
     conn = LLMConnection(org_id=org_id, provider=row.provider, base_url=base, api_key_encrypted=row.api_key_encrypted)
     db.add(conn)
     db.flush()

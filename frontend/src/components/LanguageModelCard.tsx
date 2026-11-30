@@ -15,6 +15,9 @@ const PROVIDERS = [
   ["openai", "OpenAI compatible (OpenAI, Azure, hosted services)"],
   [LOCAL, LOCAL_LABEL],
 ] as const;
+/** Whether two addresses reach the same server: the server only reuses a saved key when they do. */
+const origin = (url: string) => { try { return new URL(url.trim() || "https://api.openai.com/v1").origin; } catch { return url; } };
+
 export const providerLabel = (p: string) => PROVIDERS.find(([v]) => v === p)?.[1].split(" (")[0] ?? (p === "github-models" ? "GitHub Models (retired)" : p);
 
 interface CheckResult { ok: boolean; warning?: string; error?: string; models?: { id: string; name: string }[]; model?: string; latency_ms?: number; input_tokens?: number }
@@ -80,7 +83,9 @@ function Wizard({ data, onDone }: { data?: LLMSettings; onDone: () => void }) {
   const [ping, setPing] = useState<CheckResult | null>(null);
   const [input, setInput] = useState(data?.input_price?.toString() ?? "");
   const [output, setOutput] = useState(data?.output_price?.toString() ?? "");
-  const usesStored = connected && current === provider && !apiKey && (!local || (!!data!.has_key && baseUrl === data!.base_url));
+  const sameServer = apiProvider(provider) !== "openai" || origin(baseUrl) === origin(data?.base_url ?? "");
+  const usesStored = connected && current === provider && !apiKey && sameServer && (!local || !!data!.has_key);
+  const keyStaysBehind = connected && current === provider && !apiKey && !sameServer && !!data!.has_key;
   const ready = local ? !!baseUrl : !!apiKey || usesStored;
 
   const reset = () => { setModels(null); setManual(false); setModel(""); setPing(null); setCheckErr(""); };
@@ -111,7 +116,8 @@ function Wizard({ data, onDone }: { data?: LLMSettings; onDone: () => void }) {
         {provider === "openai" && <label className="block"><Label>Base URL</Label><Input value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); reset(); }} placeholder="https://api.openai.com/v1" /></label>}
         <label className="block"><Label>API key {local && "(optional) "}{usesStored && <span className="text-emerald-700">(stored — leave blank to keep)</span>}</Label>
           <Input type="password" autoComplete="off" value={apiKey} onChange={(e) => { setApiKey(e.target.value); reset(); }} placeholder={usesStored ? "••••••••••••" : local ? "Usually not needed" : "Paste your API key"} />
-          <span className="mt-1 block caption-5 text-muted">{local ? LOCAL_KEY_HELP : `${KEY_HELP[provider]} The key is sent only to the provider and stored encrypted.`}</span></label>
+          <span className="mt-1 block caption-5 text-muted">{local ? LOCAL_KEY_HELP : `${KEY_HELP[provider]} The key is sent only to the provider and stored encrypted.`}</span>
+          {keyStaysBehind && <span role="note" className="mt-1 block caption-5 text-amber-800">The saved key is for a different server, so it is not used for this address.</span>}</label>
         <div><Button type="button" variant={models || manual ? "outline" : "primary"} disabled={check.isPending || !ready} onClick={listModels}>{check.isPending && !model ? "Testing…" : "Test connection"}</Button></div>
         {checkErr && <p role="alert" className="body-6 text-red-600">{checkErr}</p>}
         <ErrorNote error={check.error} />
