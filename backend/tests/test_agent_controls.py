@@ -9,7 +9,16 @@ import httpx
 
 from repolens.api import github as gh_api
 from repolens.config import get_settings
-from repolens.models import AgentDraft, AgentRun, AuditEvent, DocProposal, DriftAlert, Investigation, PersonaRun
+from repolens.models import (
+    AgentDraft,
+    AgentRun,
+    AuditEvent,
+    DocProposal,
+    DriftAlert,
+    Investigation,
+    LLMCallEvent,
+    PersonaRun,
+)
 from repolens.services import agent_controls, agent_triggers
 from repolens.services import automations as svc
 from tests.test_automations import (  # noqa: F401  (fixtures and helpers)
@@ -86,6 +95,54 @@ def test_the_agent_stops_when_its_daily_token_budget_is_used(client, auth, ci, s
     c = controls(client, auth, token_budget=0)  # no limit
     assert c["token_budget"] == 0
     assert len(ci["send_pr"](number=7, sha="c" * 16)["review"]) == 1
+
+
+def spend(session, org_id, workflow_id, tokens, hours_ago=0.0):
+    session.add(
+        LLMCallEvent(
+            org_id=org_id,
+            workflow_id=workflow_id,
+            provider="fake",
+            model_name="fake",
+            input_tokens=tokens,
+            created_at=datetime.now(UTC) - timedelta(hours=hours_ago),
+        )
+    )
+    session.commit()
+
+
+def test_a_retry_keeps_what_earlier_tries_used_and_counts_nothing_twice(client, auth, ci, session, model):
+    reviewed(client, auth, ci, session)
+    run = session.query(AgentRun).one()
+    org = run.org_id
+    before = agent_controls.tokens_used(session, org)
+    shown = runs(client, auth)[0]["tokens"]
+    assert before > 0 and shown == before
+    old_ids = agent_controls.workflow_ids(run)
+    for _ in range(2):  # twice: what is carried over must not be carried over again as a second copy
+        assert client.post(f"/api/automations/runs/{run.id}/retry", headers=auth).status_code == 200
+    session.expire_all()
+    run = session.query(AgentRun).one()
+    ids = agent_controls.workflow_ids(run)
+    assert set(old_ids) < set(ids) and len(ids) == len(set(ids))
+    after = agent_controls.tokens_used(session, org)
+    assert after == before * 3  # the first review and the two tries after it, each once
+    assert runs(client, auth)[0]["tokens"] == after
+
+
+def test_the_budget_counts_calls_of_the_last_day_even_for_an_older_run(client, auth, ci, session, model):
+    reviewed(client, auth, ci, session)
+    run = session.query(AgentRun).one()
+    org, own = run.org_id, agent_controls.workflow_ids(run)[0]
+    base = agent_controls.tokens_used(session, org)
+    run.created_at = datetime.now(UTC) - timedelta(days=9)  # made long ago, called just now
+    session.commit()
+    assert agent_controls.tokens_used(session, org) == base
+    spend(session, org, own, 500, hours_ago=25)  # more than a day ago: not today's
+    spend(session, org, "not-an-agent-run", 700)  # a person's own question is not the agent's
+    assert agent_controls.tokens_used(session, org) == base
+    spend(session, org, own, 40)
+    assert agent_controls.tokens_used(session, org) == base + 40
 
 
 def test_the_page_shows_what_each_run_used(client, auth, ci, session, model):

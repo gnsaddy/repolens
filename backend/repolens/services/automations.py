@@ -1058,8 +1058,10 @@ def retry_run(db: Session, run: AgentRun, user_id: str) -> AgentRun:
     for d in db.scalars(select(AgentDraft).where(AgentDraft.run_id == run.id, AgentDraft.status.in_(("new", "read")))):
         db.delete(d)  # the newer try replaces it: an old review is not kept unless it was posted or archived
     run.status, run.reason = "started", "Trying again"
+    earlier = agent_controls.workflow_ids(run)  # what the earlier tries spent stays the run's, and the budget's
     run.detail = {
         "trace": (run.detail or {}).get("trace", []),
+        **({"workflow_ids": earlier} if earlier else {}),
         **({"question": run.detail["question"]} if asked and run.detail and run.detail.get("question") else {}),
     }
     agent_controls.mark_working(run)

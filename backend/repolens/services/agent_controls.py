@@ -66,33 +66,33 @@ def too_long(run: AgentRun, now: datetime | None = None) -> bool:
 
 
 def workflow_ids(run: AgentRun) -> list[str]:
-    """Ids the model calls of this run were logged under: investigations, persona reviews, a wiki draft."""
+    """Ids the model calls of this run were logged under: investigations, persona reviews, a wiki draft, and those of
+    its earlier tries. Each once, so that nothing is counted twice."""
     d = run.detail or {}
-    return [
+    ids = [
         *(run.investigation_ids or []),
         *(r["id"] for r in d.get("reviews", []) if r.get("id")),
         *d.get("workflow_ids", []),
     ]
+    return list(dict.fromkeys(ids))
 
 
 def tokens_used(db: Session, org_id: str, hours: int = 24) -> int:
-    """Tokens the agent's runs of the last day used, input and output."""
+    """Tokens the agent's runs used in the last day, input and output. What counts is when the model was called, not
+    when the run was made: an old run tried again today uses tokens today."""
     since = datetime.now(UTC) - timedelta(hours=hours)
-    ids = [
-        i
-        for run in db.scalars(select(AgentRun).where(AgentRun.org_id == org_id, AgentRun.created_at >= since))
-        for i in workflow_ids(run)
-    ]
-    if not ids:
-        return 0
-    return int(
-        db.scalar(
-            select(func.coalesce(func.sum(LLMCallEvent.input_tokens + LLMCallEvent.output_tokens), 0)).where(
-                LLMCallEvent.org_id == org_id, LLMCallEvent.workflow_id.in_(ids), LLMCallEvent.kind == "chat"
-            )
+    spent = {
+        wf: int(total or 0)
+        for wf, total in db.execute(
+            select(LLMCallEvent.workflow_id, func.sum(LLMCallEvent.input_tokens + LLMCallEvent.output_tokens))
+            .where(LLMCallEvent.org_id == org_id, LLMCallEvent.kind == "chat", LLMCallEvent.created_at >= since)
+            .group_by(LLMCallEvent.workflow_id)
         )
-        or 0
-    )
+    }
+    if not spent:
+        return 0
+    agents = {i for run in db.scalars(select(AgentRun).where(AgentRun.org_id == org_id)) for i in workflow_ids(run)}
+    return sum(total for wf, total in spent.items() if wf in agents)
 
 
 def gate(db: Session, org_id: str) -> str | None:
