@@ -27,18 +27,21 @@ class RuleIn(BaseModel):
     all_branches: bool = False
     re_review: bool = False
     on_merge: bool = False
+    watch_ci: bool = False
     event: str = Field(default=svc.CI, pattern="^(ci_failure|pr_review|drift_draft|watch)$")
 
 
 def _rule_view(r: AgentRule | None) -> dict:
     if r is None:
-        return {"enabled": False, "daily_limit": 5, "all_branches": False, "re_review": False, "on_merge": False}
+        off = dict.fromkeys(("enabled", "all_branches", "re_review", "on_merge", "watch_ci"), False)
+        return {**off, "daily_limit": 5}
     return {
         "enabled": r.enabled,
         "daily_limit": r.daily_limit,
         "all_branches": r.all_branches,
         "re_review": r.re_review,
         "on_merge": r.on_merge,
+        "watch_ci": r.watch_ci,
     }
 
 
@@ -68,13 +71,16 @@ def overview(p: Principal = Depends(current_principal), db: Session = Depends(ge
     for row in shown:
         row["repo"] = names.get(row.pop("repo_id"), "")
     health = controls.health(db, p.org_id)
-    merge = {"every_seconds": get_settings().merge_check_seconds, **merge_watch.last_check(p.org_id)}
+    every = get_settings().merge_check_seconds
+    merge = {"every_seconds": every, **merge_watch.last_check(p.org_id, svc.PR)}
+    ci_check = {"every_seconds": every, **merge_watch.last_check(p.org_id, svc.CI)}
     return {
         "model": svc.model_info(db, p.org_id),
         "events": events,
         "runs": shown,
         "controls": health,
         "merge_check": merge,
+        "ci_check": ci_check,
     }
 
 
@@ -129,6 +135,7 @@ def set_rule(target: str, body: RuleIn, p: Principal = Depends(current_principal
         daily_limit=body.daily_limit,
         all_branches=body.all_branches,
         on_merge=body.on_merge,
+        watch_ci=body.watch_ci,
     )
     rule = db.scalar(
         select(AgentRule).where(
@@ -139,10 +146,14 @@ def set_rule(target: str, body: RuleIn, p: Principal = Depends(current_principal
         rule = AgentRule(org_id=p.org_id, repo_id=repo_id, event=body.event)
         db.add(rule)
     was_watching = bool(rule.enabled and rule.on_merge)
+    was_watching_ci = bool(rule.enabled and rule.watch_ci)
     rule.enabled, rule.daily_limit, rule.all_branches = body.enabled, body.daily_limit, body.all_branches
     rule.on_merge = body.on_merge and body.event == svc.PR
     if rule.enabled and rule.on_merge and not was_watching:
         rule.on_merge_since = datetime.now(UTC)  # only what is merged from now on
+    rule.watch_ci = body.watch_ci and body.event == svc.CI
+    if rule.enabled and rule.watch_ci and not was_watching_ci:
+        rule.watch_ci_since = datetime.now(UTC)  # only what fails from now on
     rule.re_review = body.re_review and body.event == svc.PR
     rule.created_by = p.user_id
     rule.updated_at = datetime.now(UTC)

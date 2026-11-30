@@ -2,7 +2,8 @@
 
 Two events today, each switched on by an admin per repository (or for all of them), each off until then:
 
-* **ci_failure**: a workflow run failed. RepoLens reads the log of each failed job, finds the failing tests or stack
+* **ci_failure**: a workflow run failed (told by a webhook, or, with the rule's switch, found by asking GitHub: see
+  merge_watch). RepoLens reads the log of each failed job, finds the failing tests or stack
   traces the way a pasted log is read, and starts one investigation per failure, at most `daily_limit` a day.
 * **pr_review**: a pull request was opened (or reopened, or taken out of draft), or, with the rule's merge switch, was
   merged (found by asking GitHub: see merge_watch). RepoLens reads the changed files as the
@@ -206,6 +207,67 @@ def _submit(fn, *args) -> None:  # type: ignore[no-untyped-def]
         _pool.submit(fn, *args)
 
 
+def ci_key(wr: dict) -> str:
+    """One attempt of one workflow run, however RepoLens heard of it, so it is handled once."""
+    return f"{wr.get('id')}-{wr.get('run_attempt') or 1}"
+
+
+def _start_ci(db: Session, repo: Repository, rule: AgentRule, wr: dict, full: str, why: str) -> str | None:
+    """Apply the rule's limits to one failed workflow run: record why it is skipped, or record a run and start work."""
+    key = ci_key(wr)
+    title = f"{wr.get('name') or 'CI'} failed on {wr.get('head_branch') or 'a branch'}"[:300]
+    link = str(wr.get("html_url") or "")[:500]
+    branch = repo.branch or repo.default_branch
+    blocked = agent_controls.gate(db, repo.org_id)
+    if blocked:
+        _skip(db, repo.org_id, rule, repo, CI, key, blocked, title, link)
+        return None
+    if not rule.all_branches and wr.get("head_branch") != branch:
+        why_not = f"Not the {branch} branch (this rule watches only that branch)"
+        _skip(db, repo.org_id, rule, repo, CI, key, why_not, title, link)
+        return None
+    left = rule.daily_limit - used_today(db, repo.org_id, CI)
+    if left <= 0:
+        why_not = f"The limit of {rule.daily_limit} automatic investigations a day is used"
+        _skip(db, repo.org_id, rule, repo, CI, key, why_not, title, link)
+        return None
+    run = AgentRun(
+        org_id=repo.org_id,
+        rule_id=rule.id,
+        repo_id=repo.id,
+        event=CI,
+        event_key=key,
+        status="started",
+        reason="Reading the failed jobs",
+        title=title,
+        link=link,
+    )
+    prs = [int(x["number"]) for x in (wr.get("pull_requests") or []) if isinstance(x, dict) and x.get("number")][:3]
+    if prs:
+        run.detail = {"pull_requests": prs, "head": str(wr.get("head_sha") or "")[:40]}
+    agent_controls.mark_working(run)
+    agent_controls.trace(
+        run,
+        f"{why} The rule for {'this repository' if rule.repo_id else 'every repository'} "
+        f"is on ({rule.daily_limit} a day{', every branch' if rule.all_branches else f', branch {branch}'}); "
+        f"{left} investigation(s) left today.",
+    )
+    db.add(run)
+    db.commit()
+    _submit(work, run.id, full, int(wr["id"]), min(left, MAX_PER_RUN))
+    return run.id
+
+
+def start_found_failure(db: Session, org_id: str, repo_id: str, wr: dict, full_name: str) -> str | None:
+    """A failed workflow run that the check of GitHub found. The same attempt delivered by a webhook is not repeated."""
+    repo = db.get(Repository, repo_id)
+    rule = rule_for(db, org_id, repo_id, CI)
+    if repo is None or rule is None or not rule.watch_ci or not wr.get("id") or _seen(db, org_id, CI, ci_key(wr)):
+        return None
+    why = f"RepoLens asked GitHub and saw that workflow run {wr['id']} failed on {wr.get('head_branch') or 'a branch'}."
+    return _start_ci(db, repo, rule, wr, full_name, why)
+
+
 # ------------------------------------------------------------------------------------------------ CI failures
 def on_workflow_run(db: Session, payload: dict) -> dict:
     """The webhook calls this for a finished workflow run. It decides and records; the log is read in the background."""
@@ -216,71 +278,16 @@ def on_workflow_run(db: Session, payload: dict) -> dict:
     run_id = wr.get("id")
     if not full or not run_id:
         return {"automation": "ignored"}
-    key = f"{run_id}-{wr.get('run_attempt') or 1}"
-    title = f"{wr.get('name') or 'CI'} failed on {wr.get('head_branch') or 'a branch'}"[:300]
-    link = str(wr.get("html_url") or "")[:500]
+    key = ci_key(wr)
     started: list[str] = []
     for repo in _repos(db, payload):
         rule = rule_for(db, repo.org_id, repo.id, CI)
         if rule is None or _seen(db, repo.org_id, CI, key):  # GitHub sends an event again when delivery is retried
             continue
-        branch = repo.branch or repo.default_branch
-        blocked = agent_controls.gate(db, repo.org_id)
-        if blocked:
-            _skip(db, repo.org_id, rule, repo, CI, key, blocked, title, link)
-            continue
-        if not rule.all_branches and wr.get("head_branch") != branch:
-            _skip(
-                db,
-                repo.org_id,
-                rule,
-                repo,
-                CI,
-                key,
-                f"Not the {branch} branch (this rule watches only that branch)",
-                title,
-                link,
-            )
-            continue
-        left = rule.daily_limit - used_today(db, repo.org_id, CI)
-        if left <= 0:
-            _skip(
-                db,
-                repo.org_id,
-                rule,
-                repo,
-                CI,
-                key,
-                f"The limit of {rule.daily_limit} automatic investigations a day is used",
-                title,
-                link,
-            )
-            continue
-        run = AgentRun(
-            org_id=repo.org_id,
-            rule_id=rule.id,
-            repo_id=repo.id,
-            event=CI,
-            event_key=key,
-            status="started",
-            reason="Reading the failed jobs",
-            title=title,
-            link=link,
-        )
-        prs = [int(x["number"]) for x in (wr.get("pull_requests") or []) if isinstance(x, dict) and x.get("number")][:3]
-        if prs:
-            run.detail = {"pull_requests": prs, "head": str(wr.get("head_sha") or "")[:40]}
-        agent_controls.mark_working(run)
-        agent_controls.trace(
-            run,
-            f"GitHub reported that workflow run {run_id} failed on {wr.get('head_branch') or 'a branch'}. "
-            f"The rule for {'this repository' if rule.repo_id else 'every repository'} is on ({rule.daily_limit} a day"
-            f"{', every branch' if rule.all_branches else f', branch {branch}'}); {left} investigation(s) left today.",
-        )
-        db.add(run)
-        db.commit()
-        _submit(work, run.id, full, int(run_id), min(left, MAX_PER_RUN))
-        started.append(run.id)
+        why = f"GitHub reported that workflow run {run_id} failed on {wr.get('head_branch') or 'a branch'}."
+        agent_run = _start_ci(db, repo, rule, wr, full, why)
+        if agent_run:
+            started.append(agent_run)
     return {"automation": started}
 
 

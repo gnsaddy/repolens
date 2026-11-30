@@ -158,7 +158,7 @@ in-memory history is a few hundred small samples for the Insights page).
 
 ## Reviewing merged pull requests
 
-When a pull request rule has **Review when merged** on, the API asks GitHub for closed pull requests every `REPOLENS_MERGE_CHECK_SECONDS` (60; the shortest used is 30; 0 turns it off). Each look is one GitHub request for each watched repository, so 20 repositories every minute use 1,200 of the 5,000 requests an hour a token is usually allowed; raise the number for many repositories. The loop is `merge-check` in Insights, RepoLens health, and in `/metrics`. What it could not read is shown on the Agent page (kept in memory, so a restart clears it until the next look).
+When a pull request rule has **Review when merged** on, the API asks GitHub for closed pull requests every `REPOLENS_MERGE_CHECK_SECONDS` (60; the shortest used is 30; 0 turns it off). Each look is one GitHub request for each watched repository, so 20 repositories every minute use 1,200 of the 5,000 requests an hour a token is usually allowed; raise the number for many repositories. A CI failure rule with **Check GitHub for failures** uses the same loop and setting, with one more request for each repository it watches. The loop is `merge-check` in Insights, RepoLens health (shown as GitHub checks), and in `/metrics`. What it could not read is shown on the Agent page (kept in memory, so a restart clears it until the next look).
 
 ## When a repository is not being checked for changes
 

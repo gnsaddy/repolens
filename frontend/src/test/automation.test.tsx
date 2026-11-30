@@ -12,7 +12,7 @@ const json = (b: unknown, status = 200) => Promise.resolve(new Response(JSON.str
 afterEach(() => vi.restoreAllMocks());
 
 const off = { enabled: false, daily_limit: 5, all_branches: false };
-const overview: AutomationOverview = { merge_check: { every_seconds: 60, at: null, problems: [] },
+const overview: AutomationOverview = { merge_check: { every_seconds: 60, at: null, problems: [] }, ci_check: { every_seconds: 60, at: null, problems: [] },
   model: {
     ai: true, provider: "anthropic", model: "claude-sonnet-5-5", multi: true,
     routing: [
@@ -98,7 +98,7 @@ describe("two switches, one for each thing the agent does", () => {
     await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].url).toMatch(/\/automations\/rules\/all$/);
-    expect(puts[0].body).toEqual({ event: "pr_review", enabled: true, daily_limit: 8, all_branches: true, re_review: false, on_merge: false });
+    expect(puts[0].body).toEqual({ event: "pr_review", enabled: true, daily_limit: 8, all_branches: true, re_review: false, on_merge: false, watch_ci: false });
   });
 
   it("will not save a limit outside 1 to 50", async () => {
@@ -163,7 +163,40 @@ describe("try again, run anyway, review again", () => {
     await userEvent.click(within(pr).getByLabelText("Review again after new commits of Every repository"));
     await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0].body).toEqual({ event: "pr_review", enabled: false, daily_limit: 5, all_branches: false, re_review: true, on_merge: false });
+    expect(puts[0].body).toEqual({ event: "pr_review", enabled: false, daily_limit: 5, all_branches: false, re_review: true, on_merge: false, watch_ci: false });
+  });
+});
+
+describe("checking GitHub for failed CI runs without a webhook", () => {
+  const show = (ci_check: object | undefined, watch_ci: boolean) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const ci = overview.events.ci_failure;
+      if (String(input).endsWith("/automations")) return json({ ...overview, ci_check, events: { ...overview.events, ci_failure: { ...ci, all: { ...ci.all, enabled: watch_ci, watch_ci } } } });
+      return json({}, 404);
+    });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter><AutomationPanel /></MemoryRouter></FeedbackProvider></QueryClientProvider>);
+  };
+
+  it("saves the switch on a CI rule only", async () => {
+    const puts = open();
+    const ci = await screen.findByLabelText("Investigate CI failures");
+    expect(within(screen.getByLabelText("Review pull requests")).queryByLabelText(/Check GitHub for failures/)).toBeNull();
+    await userEvent.click(within(ci).getByLabelText("Check GitHub for failures of Every repository"));
+    await userEvent.click(within(ci).getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].body).toMatchObject({ event: "ci_failure", watch_ci: true, on_merge: false });
+  });
+
+  it("says how the check is doing once a rule uses it, and why it failed", async () => {
+    show({ every_seconds: 60, at: null, problems: ["shop: GitHub returned 403"] }, true);
+    expect(await within(await screen.findByLabelText("Investigate CI failures")).findByRole("alert")).toHaveTextContent("shop: GitHub returned 403");
+  });
+
+  it("will not offer the switch when the running server is older than the page", async () => {
+    show(undefined, false);
+    const ci = await screen.findByLabelText("Investigate CI failures");
+    expect(within(ci).getByLabelText("Check GitHub for failures of Every repository")).toBeDisabled();
+    expect(within(ci).getByRole("alert")).toHaveTextContent("needs a newer server");
   });
 });
 
@@ -186,7 +219,7 @@ describe("review when a pull request is merged", () => {
     await userEvent.click(within(pr).getByLabelText("Review merged pull requests of Every repository"));
     await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0].body).toEqual({ event: "pr_review", enabled: false, daily_limit: 5, all_branches: false, re_review: false, on_merge: true });
+    expect(puts[0].body).toEqual({ event: "pr_review", enabled: false, daily_limit: 5, all_branches: false, re_review: false, on_merge: true, watch_ci: false });
   });
 
   it("will not offer the switch when the running server is older than the page", async () => {

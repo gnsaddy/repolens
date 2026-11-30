@@ -40,7 +40,7 @@ export default function GitHubConnection() {
       <CardTitle icon={PlugsConnected} right={state && <Badge tone={state.tone as "green" | "red" | "amber"}>{state.text}</Badge>}>GitHub connection</CardTitle>
       {q.isLoading ? <Spinner /> : !w ? <ErrorNote error={q.error} /> : (
         <div className="space-y-4">
-          <p className="caption-5 text-muted">A webhook lets GitHub tell RepoLens at once about opened pull requests, new commits, failed CI runs, comment commands and pushes. Reviewing merged pull requests does not need one. To add it, in the repository on GitHub open Settings, Webhooks, Add webhook and fill in:</p>
+          <p className="caption-5 text-muted">A webhook lets GitHub tell RepoLens at once about opened pull requests, new commits, failed CI runs, comment commands and pushes. Reviewing merged pull requests does not need one, and neither does investigating failed CI runs with "Check GitHub for failures" on. To add it, in the repository on GitHub open Settings, Webhooks, Add webhook and fill in:</p>
           <ol className="list-decimal space-y-1 pl-6 caption-5 text-muted">
             <li>Payload URL: <code className="rounded bg-slate-50 px-1 text-ink">{url}</code> <button type="button" className="inline-flex items-center gap-1 text-brand hover:underline" onClick={() => { void navigator.clipboard?.writeText(url); toast("Copied"); }}><Copy className="h-3 w-3" aria-hidden />Copy</button></li>
             <li>Content type: <code className="rounded bg-slate-50 px-1 text-ink">application/json</code></li>

@@ -106,7 +106,7 @@ flowchart LR
 
 | When | What the agent does | Needs a model? |
 |---|---|---|
-| A GitHub Actions run fails | Reads up to three failed job logs, masks secrets and starts up to three investigations | No. Without one the report is evidence only |
+| A GitHub Actions run fails | Reads up to three failed job logs, masks secrets and starts up to three investigations. With **Check GitHub for failures** on, **no webhook or public address is needed** | No. Without one the report is evidence only |
 | A pull request is opened, reopened or taken out of draft | The Developer and the Security auditor review up to ten changed files and leave a draft comment, which says what was not reviewed | Yes |
 | A pull request is merged, with **Review when merged** on | The same review. RepoLens asks GitHub about every minute, so **no webhook or public address is needed** | Yes |
 | An owner, member or collaborator writes `/repolens review` or `/repolens ask <question>` | Reviews the pull request, or answers from the repository's index, as a draft comment | Yes |
@@ -120,7 +120,7 @@ flowchart LR
 * **A record of every run:** why it started, what it read and what it did. Starts are written to the audit log.
 * **It has no access of its own:** it runs with the access of the admin who saved the rule, and stops if that person is no longer an admin.
 
-**To review merged pull requests:** connect GitHub, then tick **Review when merged** on the pull request rule. Only merges from then on are reviewed. This is tested against a fake GitHub, not yet watched on a real merge.
+**To work without a webhook:** connect GitHub, then tick **Review when merged** on the pull request rule, **Check GitHub for failures** on the CI rule, or both. Only what is merged or fails from then on is taken up. This is tested against a fake GitHub, not yet watched on a real merge.
 
 **For everything that starts from a GitHub message:** connect GitHub, set `REPOLENS_GITHUB_WEBHOOK_SECRET`, and point a repository webhook at `<your URL>/api/webhooks/github` with the **Workflow runs**, **Pull requests** and **Issue comments** events (the stale page jobs need no webhook). GitHub must be able to reach that address. **So far it has not been tested with GitHub delivering to a public address.** Details are in [features](docs/features.md#automations-investigate-a-failed-ci-run-by-itself).
 

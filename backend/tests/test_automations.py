@@ -95,7 +95,11 @@ def ci(client, auth, monkeypatch):
             return httpx.Response(200, content=b"x = 1\n")
         if p == "/repos/acme/shop/contents/logo.png":
             return httpx.Response(200, content=b"\x89PNG\x00\x00binary")
-        if p.endswith("/actions/runs/501/jobs"):
+        if p == "/repos/acme/shop/actions/runs":  # the list the check for failed runs asks for
+            if state.get("runs_status"):
+                return httpx.Response(state["runs_status"], json={"message": "Resource not accessible"})
+            return httpx.Response(200, json={"workflow_runs": state.get("finished_runs", [])})
+        if any(p.endswith(f"/actions/runs/{n}/jobs") for n in state.get("run_ids", (501,))):
             return httpx.Response(200, json={"jobs": state["jobs"]})
         if p.endswith("/actions/jobs/11/logs"):
             return httpx.Response(302, headers={"location": "https://logs.example.net/signed/abc?sig=1"})

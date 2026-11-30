@@ -7,7 +7,7 @@ import { Card, CardTitle, PageHeader } from "@/components/ui";
 const FLOWS = [
   {
     icon: Lightning, title: "A CI run fails", steps: [
-      "GitHub sends a signed message that a workflow run failed. RepoLens ignores any that is not signed.",
+      "RepoLens hears that a workflow run failed from a signed GitHub message, or, with \"Check GitHub for failures\" on, by asking GitHub about every minute. A message that is not signed is ignored.",
       "It reads the end of up to three failed job logs and masks keys and tokens.",
       "It starts one investigation for each failing test or error, up to three for one run.",
       "The report waits in Investigations, marked automatic.",
