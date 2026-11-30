@@ -13,20 +13,21 @@ const PERSONA_NAMES: Record<string, string> = { developer: "Developer", "securit
 const EVENT_LABEL: Record<EventKey, string> = { ci_failure: "CI failure", pr_review: "pull request review", drift_draft: "stale page", watch: "nightly watch" };
 const WHAT: Record<EventKey, string> = { ci_failure: "Investigate failures of", pr_review: "Review pull requests of", drift_draft: "Draft updates for stale pages of", watch: "Watch" };
 
-function RuleRow({ row, event, saved }: { row: Row; event: EventKey; saved: () => void }) {
+function RuleRow({ row, event, saved, mergeKnown }: { row: Row; event: EventKey; saved: () => void; mergeKnown: boolean }) {
   const toast = useToast();
   const [on, setOn] = useState(row.rule.enabled);
   const [limit, setLimit] = useState(String(row.rule.daily_limit));
   const [all, setAll] = useState(row.rule.all_branches);
   const [again, setAgain] = useState(!!row.rule.re_review);
-  useEffect(() => { setOn(row.rule.enabled); setLimit(String(row.rule.daily_limit)); setAll(row.rule.all_branches); setAgain(!!row.rule.re_review); }, [row.rule]);
+  const [merge, setMerge] = useState(!!row.rule.on_merge);
+  useEffect(() => { setOn(row.rule.enabled); setLimit(String(row.rule.daily_limit)); setAll(row.rule.all_branches); setAgain(!!row.rule.re_review); setMerge(!!row.rule.on_merge); }, [row.rule]);
   const n = Number(limit);
   const valid = Number.isInteger(n) && n >= 1 && n <= 50;
   const save = useMutation({
-    mutationFn: () => api<AutomationRule>(`/automations/rules/${row.key}`, { method: "PUT", json: { event, enabled: on, daily_limit: n, all_branches: all, re_review: again } }),
+    mutationFn: () => api<AutomationRule>(`/automations/rules/${row.key}`, { method: "PUT", json: { event, enabled: on, daily_limit: n, all_branches: all, re_review: again, on_merge: merge } }),
     onSuccess: () => { saved(); toast(`${row.name}: ${on ? "on" : "off"}`); },
   });
-  const dirty = on !== row.rule.enabled || n !== row.rule.daily_limit || all !== row.rule.all_branches || again !== !!row.rule.re_review;
+  const dirty = on !== row.rule.enabled || n !== row.rule.daily_limit || all !== row.rule.all_branches || again !== !!row.rule.re_review || merge !== !!row.rule.on_merge;
   const branches = event === "ci_failure" || event === "pr_review";
   return (
     <li className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3">
@@ -34,20 +35,21 @@ function RuleRow({ row, event, saved }: { row: Row; event: EventKey; saved: () =
       {event !== "watch" && <label className="flex items-center gap-2 caption-5 text-muted">At most<input aria-label={`Daily limit for ${row.name} (${event})`} className="h-8 w-16 rounded-lg border border-line bg-white px-2 body-6 text-ink" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} />a day</label>}
       {branches && <label className="flex items-center gap-2 caption-5 text-muted"><input type="checkbox" aria-label={`Every branch of ${row.name} (${event})`} checked={all} onChange={(e) => setAll(e.target.checked)} />Every branch</label>}
       {event === "pr_review" && <label className="flex items-center gap-2 caption-5 text-muted" title="Review the pull request again each time a new commit is pushed, at most five times"><input type="checkbox" aria-label={`Review again after new commits of ${row.name}`} checked={again} onChange={(e) => setAgain(e.target.checked)} />Review new commits too</label>}
+      {event === "pr_review" && <label className="flex items-center gap-2 caption-5 text-muted" title="Review each pull request when it is merged. RepoLens asks GitHub, so no webhook is needed. Only merges after you save this are reviewed."><input type="checkbox" disabled={!mergeKnown} aria-label={`Review merged pull requests of ${row.name}`} checked={merge} onChange={(e) => setMerge(e.target.checked)} />Review when merged</label>}
       <Button size="sm" variant="outline" disabled={!dirty || !valid || save.isPending} onClick={() => save.mutate()}>Save</Button>
       {save.error ? <div className="w-full"><ErrorNote error={save.error} /></div> : null}
     </li>
   );
 }
 
-function EventCard({ event, data, title, icon, children, saved }: { event: EventKey; data: AutomationEvent; title: string; icon: typeof Robot; children: React.ReactNode; saved: () => void }) {
+function EventCard({ event, data, title, icon, children, saved, mergeKnown = false }: { event: EventKey; data: AutomationEvent; title: string; icon: typeof Robot; children: React.ReactNode; saved: () => void; mergeKnown?: boolean }) {
   const rows: Row[] = [{ key: "all", name: "Every repository", rule: data.all }, ...data.repositories.map((r) => ({ key: r.id, name: r.name, rule: r }))];
   return (
     <Card aria-label={title}>
       <CardTitle icon={icon} right={<span className="caption-5 text-muted">{data.used_today} in the last day</span>}>{title}</CardTitle>
       <div className="space-y-4">
         <div className="body-6 text-muted">{children}</div>
-        <ul className="divide-y divide-line">{rows.map((r) => <RuleRow key={`${event}-${r.key}`} row={r} event={event} saved={saved} />)}</ul>
+        <ul className="divide-y divide-line">{rows.map((r) => <RuleRow key={`${event}-${r.key}`} row={r} event={event} saved={saved} mergeKnown={mergeKnown} />)}</ul>
         {!data.repositories.length && <Empty>No repository was added by a git address yet. The rule for every repository still applies to the ones you add.</Empty>}
       </div>
     </Card>
@@ -84,6 +86,16 @@ function ControlsCard({ o, saved }: { o: AutomationOverview; saved: () => void }
       </div>
     </Card>
   );
+}
+
+/** Whether the check for merged pull requests is working: it needs no webhook, so this is where a problem shows. */
+function MergeCheck({ data, check }: { data: AutomationEvent; check?: AutomationOverview["merge_check"] }) {
+  // a server from before this switch drops it without a word, so say so instead of letting a save look fine
+  if (!check) return <p role="alert" className="rounded-lg bg-amber-50 p-3 caption-5 text-amber-800">"Review when merged" needs a newer server than the one running, so it cannot be turned on yet. Restart the backend (and apply the database migrations), then reload.</p>;
+  if (![data.all, ...data.repositories].some((r) => r.enabled && r.on_merge)) return null;
+  if (!check.every_seconds) return <p role="alert" className="rounded-lg bg-amber-50 p-3 caption-5 text-amber-800">The check for merged pull requests is turned off on this server (REPOLENS_MERGE_CHECK_SECONDS is 0).</p>;
+  if (check.problems.length) return <ul role="alert" className="space-y-1 rounded-lg bg-amber-50 p-3 caption-5 text-amber-800">{check.problems.map((p) => <li key={p}>{p}</li>)}</ul>;
+  return <p className="caption-5 text-muted">RepoLens asks GitHub for merged pull requests every {Math.max(check.every_seconds, 30)} seconds. {check.at ? `Last checked ${timeAgo(check.at)}.` : "Not checked yet since the server started."}</p>;
 }
 
 function modelNote(ai: boolean, models: string[]) {
@@ -146,8 +158,9 @@ export default function AutomationPanel() {
       <EventCard event="ci_failure" data={o.events.ci_failure} title="Investigate CI failures" icon={Robot} saved={refresh}>
         <p>When a GitHub Actions run fails, RepoLens reads the log of each failed job and starts an investigation for each failing test or error, the same as if you had pasted the log. If the run belongs to a pull request, a draft comment with the likely cause waits in the Inbox once the investigation has finished. Unless "Every branch" is ticked, only failures on the repository's own branch are used.</p>
       </EventCard>
-      <EventCard event="pr_review" data={o.events.pr_review} title="Review new pull requests" icon={GitPullRequest} saved={refresh}>
-        <p>When a pull request is opened, reopened or taken out of draft, the Developer and the Security auditor each review the files it changes, as the pull request has them. The reviews are kept on the Agent personas page, and a draft comment waits in the Inbox. Nothing is posted unless you approve it. This needs a language model.</p>
+      <EventCard event="pr_review" data={o.events.pr_review} title="Review new pull requests" icon={GitPullRequest} saved={refresh} mergeKnown={!!o.merge_check}>
+        <p>When a pull request is opened, reopened or taken out of draft, the Developer and the Security auditor each review the files it changes, as the pull request has them. With "Review when merged", they also review it once it is merged. The reviews are kept on the Agent personas page, and a draft comment waits in the Inbox. Nothing is posted unless you approve it. This needs a language model.</p>
+        <MergeCheck data={o.events.pr_review} check={o.merge_check} />
       </EventCard>
       <EventCard event="drift_draft" data={o.events.drift_draft} title="Draft updates for stale pages" icon={FileMagnifyingGlass} saved={refresh}>
         <p>After an index, a wiki page that describes code that has changed gets a drafted update. It waits in the wiki proposals like any other, and nothing is written to the page until you approve it.</p>
@@ -155,7 +168,7 @@ export default function AutomationPanel() {
       <EventCard event="watch" data={o.events.watch} title="Nightly watch" icon={Moon} saved={refresh}>
         <p>Once a day, and at most once a week for each repository, a plain list (no model is used) of pages that have described changed code for more than 14 days is put in the Inbox.</p>
       </EventCard>
-      <p role="note" className="rounded-lg bg-slate-50 p-3 caption-5 text-muted">All of them need a GitHub connection (Integrations) and the webhook secret set on the server. CI failures and pull request reviews also need the events ticked in the repository's webhook, which points at <code>/api/webhooks/github</code>: <code>Workflow runs</code> and <code>Pull requests</code>. Only repositories added by their git address can have their own line; each repository's own line wins over the line for every repository.</p>
+      <p role="note" className="rounded-lg bg-slate-50 p-3 caption-5 text-muted">Reviewing merged pull requests needs only a GitHub connection (Integrations). What starts from a GitHub message also needs the webhook secret set on the server: CI failures and reviews of opened pull requests need the events ticked in the repository's webhook, which points at <code>/api/webhooks/github</code>: <code>Workflow runs</code> and <code>Pull requests</code>. Only repositories added by their git address can have their own line; each repository's own line wins over the line for every repository.</p>
       <Card aria-label="Recent runs">
         <CardTitle>Recent runs</CardTitle>
         {!o.runs.length ? <Empty>Nothing has run yet.</Empty> : <ul className="divide-y divide-line">{o.runs.map((r) => <RunItem key={r.id} r={r} />)}</ul>}

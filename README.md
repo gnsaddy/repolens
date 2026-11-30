@@ -2,7 +2,7 @@
 
 # RepoLens AI
 
-**Version v0.2.5.** Usable and tested, but early: expect rough edges and changes between releases. Releases are listed in the [changelog](changelog/README.md). The running version is shown in the app's sidebar and on the sign-in page, and returned by `/healthz`.
+**Version v0.2.6.** Usable and tested, but early: expect rough edges and changes between releases. Releases are listed in the [changelog](changelog/README.md). The running version is shown in the app's sidebar and on the sign-in page, and returned by `/healthz`.
 
 **Ask your code and documents, find the root cause of a bug, and keep the docs honest.** Point RepoLens at your repositories and documents (README files, Confluence, Jira, Slack, Notion, Google Docs or SharePoint). Answers cite their sources, an investigation ranks likely causes with the code and commits behind each, and wiki pages are flagged when the code they describe changes. It runs on your own machine and needs no language model; connect your own to get better wording, drafts and reviews.
 
@@ -93,6 +93,7 @@ The **Agent** starts work by itself when something happens, so nobody has to pas
 flowchart LR
   F[A CI run fails]:::s --> W
   P[A pull request opens]:::s --> W
+  M[A pull request is merged]:::s --> W
   C[A /repolens command]:::s --> W
   D[A wiki page goes stale]:::s --> W
   W[Agent<br/>checks the rule, limits and budget] --> R[Investigates, reviews<br/>or drafts]
@@ -107,6 +108,7 @@ flowchart LR
 |---|---|---|
 | A GitHub Actions run fails | Reads up to three failed job logs, masks secrets and starts up to three investigations | No. Without one the report is evidence only |
 | A pull request is opened, reopened or taken out of draft | The Developer and the Security auditor review up to ten changed files and leave a draft comment, which says what was not reviewed | Yes |
+| A pull request is merged, with **Review when merged** on | The same review. RepoLens asks GitHub about every minute, so **no webhook or public address is needed** | Yes |
 | An owner, member or collaborator writes `/repolens review` or `/repolens ask <question>` | Reviews the pull request, or answers from the repository's index, as a draft comment | Yes |
 | A wiki page describes code that changed | Drafts an update for the page | No. Without one the draft comes from a template |
 | Once a day | Lists pages that have been stale for more than two weeks (at most once a week per repository) | No |
@@ -118,9 +120,11 @@ flowchart LR
 * **A record of every run:** why it started, what it read and what it did. Starts are written to the audit log.
 * **It has no access of its own:** it runs with the access of the admin who saved the rule, and stops if that person is no longer an admin.
 
-**To set it up:** connect GitHub, set `REPOLENS_GITHUB_WEBHOOK_SECRET`, and point a repository webhook at `<your URL>/api/webhooks/github` with the **Workflow runs**, **Pull requests** and **Issue comments** events (the stale page jobs need no webhook). GitHub must be able to reach that address. **So far it has not been tested with GitHub delivering to a public address.** Details are in [features](docs/features.md#automations-investigate-a-failed-ci-run-by-itself).
+**To review merged pull requests:** connect GitHub, then tick **Review when merged** on the pull request rule. Only merges from then on are reviewed. This is tested against a fake GitHub, not yet watched on a real merge.
 
-![The Agent page: the five things that start it, the steps of each, and the Inbox where drafts wait](docs/images/agent.png)
+**For everything that starts from a GitHub message:** connect GitHub, set `REPOLENS_GITHUB_WEBHOOK_SECRET`, and point a repository webhook at `<your URL>/api/webhooks/github` with the **Workflow runs**, **Pull requests** and **Issue comments** events (the stale page jobs need no webhook). GitHub must be able to reach that address. **So far it has not been tested with GitHub delivering to a public address.** Details are in [features](docs/features.md#automations-investigate-a-failed-ci-run-by-itself).
+
+![The Agent page: what starts it, the steps of each, and the Inbox where drafts wait](docs/images/agent.png)
 
 ## Agent personas
 
@@ -156,7 +160,7 @@ curl -O https://raw.githubusercontent.com/gnsaddy/repolens/main/docker-compose.r
 docker compose -f docker-compose.release.yml up -d      # web http://localhost:8080 , API docs http://localhost:8000/docs
 ```
 
-Open http://localhost:8080 and create a workspace (the first user is the admin). It runs in development mode with nothing to configure; for anything shared, set `REPOLENS_ENV=prod` and the secrets from `.env.example` first. `REPOLENS_VERSION=0.2.5` in the environment picks another release.
+Open http://localhost:8080 and create a workspace (the first user is the admin). It runs in development mode with nothing to configure; for anything shared, set `REPOLENS_ENV=prod` and the secrets from `.env.example` first. `REPOLENS_VERSION=0.2.6` in the environment picks another release.
 
 From a clone, without Docker (Python 3.11+ and Node 20+): `./run-local.sh` installs what it needs, starts the API and the web UI on SQLite at http://127.0.0.1:5173, and `./run-local.sh stop` ends it. To build the images yourself: `cp .env.example .env && docker compose up --build`.
 
@@ -187,7 +191,7 @@ Tests: `pytest` (SQLite) and `REPOLENS_TEST_DATABASE_URL=postgresql+psycopg://..
 * HTTPS and GitOps: `docs/operations.md` explains how to attach a certificate (your own, or automatic with cert-manager or Caddy) and how to deploy with Argo CD (`deploy/argocd`, `deploy/overlays`).
 * Backups: a nightly `CronJob` dumps PostgreSQL to its own volume; `docs/operations.md` has the restore steps, the secrets you must keep, and `make backup` / `make restore` for Compose.
 * CI (`.github/workflows/ci.yml`): lint, mypy, tests on SQLite and pgvector, migrations, frontend lint/type/test/build,
-  image builds, Trivy scan. CD (`cd.yml`): after CI passes on `main` (and for a `v*.*.*` tag or manual run on a commit that passed CI), pushes images to GHCR tagged with the app version (and tags the commit `v<version>` the first time, never moving an existing tag) (`0.2.5` until the number changes) (free for public images; see `docs/operations.md`) and, only if the repository variable `DEPLOY_MODE=kubectl` is set, rolls out to a cluster (approval via the
+  image builds, Trivy scan. CD (`cd.yml`): after CI passes on `main` (and for a `v*.*.*` tag or manual run on a commit that passed CI), pushes images to GHCR tagged with the app version (and tags the commit `v<version>` the first time, never moving an existing tag) (`0.2.6` until the number changes) (free for public images; see `docs/operations.md`) and, only if the repository variable `DEPLOY_MODE=kubectl` is set, rolls out to a cluster (approval via the
   `production` environment; needs the `KUBECONFIG_B64` secret).
 
 ## License

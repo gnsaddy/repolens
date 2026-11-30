@@ -377,7 +377,7 @@ export interface AgentSummary {
 }
 export interface WebhookDelivery { id: string; event: string; action: string; repo: string; outcome: "ok" | "ignored" | "rejected" | "error"; note: string; at: string }
 export interface AgentWebhook { secret_set: boolean; path: string; events: { event: string; for: string }[]; last_delivery_at: string | null; deliveries: WebhookDelivery[] }
-export interface AutomationRule { enabled: boolean; daily_limit: number; all_branches: boolean; re_review?: boolean }
+export interface AutomationRule { enabled: boolean; daily_limit: number; all_branches: boolean; re_review?: boolean; on_merge?: boolean }
 export interface AutomationEvent { all: AutomationRule; repositories: (AutomationRule & { id: string; name: string; own_rule: boolean })[]; used_today: number }
 export interface AutomationInvestigation { id: string; title: string; status: string; ai: boolean; models: string[]; tokens: number }
 export interface AutomationReview { id: string; persona: string; status: string; model: string; findings: number; summary: string; ai: boolean; attempts?: number }
@@ -392,7 +392,8 @@ export interface AgentDraft {
 }
 export interface AutomationRouting { task: string; tier: string; provider: string | null; model: string | null; why: string }
 export interface AutomationOverview { model: { ai: boolean; provider: string; model: string; multi: boolean; routing: AutomationRouting[] }; events: { ci_failure: AutomationEvent; pr_review: AutomationEvent; drift_draft: AutomationEvent; watch: AutomationEvent }; runs: AutomationRun[];
-  controls: { paused: boolean; token_budget: number; tokens_used: number; failed_24h: number; stuck: number; problems: string[] } }
+  controls: { paused: boolean; token_budget: number; tokens_used: number; failed_24h: number; stuck: number; problems: string[] };
+  merge_check?: { every_seconds: number; at: string | null; problems: string[] } }
 export interface GithubLoginSettings { configured: boolean; app_configured: boolean; redirect_uri: string; allowed_domains?: string[]; default_role?: string; auto_provision?: boolean; enabled?: boolean }
 export interface InventoryFile { repo_id: string; repo: string; file: string; items: { name: string; detail: string; line: number }[] }
 export interface Inventory { repositories: Record<string, string>; envvars: { count: number; files: InventoryFile[] }; cli: { count: number; files: InventoryFile[] }; tables: { count: number; files: InventoryFile[] } }

@@ -51,7 +51,18 @@ def working(run: AgentRun) -> bool:
 
 
 def mark_working(run: AgentRun) -> None:
-    run.detail = {**(run.detail or {}), "working": True}
+    """Work on the run starts (or starts again): remember when, since a run tried again is much older than its work."""
+    run.detail = {**(run.detail or {}), "working": True, "since": datetime.now(UTC).isoformat(timespec="seconds")}
+
+
+def too_long(run: AgentRun, now: datetime | None = None) -> bool:
+    """Whether the work going on now began longer ago than `STUCK_AFTER`. A run from before this was remembered is
+    measured from when it was made."""
+    since = (run.detail or {}).get("since")
+    began = datetime.fromisoformat(since) if since else run.created_at
+    if began.tzinfo is None:
+        began = began.replace(tzinfo=UTC)  # SQLite gives times back without a zone
+    return working(run) and (now or datetime.now(UTC)) - began > STUCK_AFTER
 
 
 def workflow_ids(run: AgentRun) -> list[str]:
@@ -156,9 +167,9 @@ def reap_stuck(db: Session, org_id: str | None = None) -> int:
     if org_id:
         q = q.where(AgentRun.org_id == org_id)
     n = 0
-    for run in db.scalars(q):
-        if not working(run):
-            continue  # it finished; `started` is also what a finished run says
+    for run in db.scalars(q):  # made long enough ago to be stuck; what counts is when its work began
+        if not too_long(run):
+            continue  # it finished (`started` is also what a finished run says) or was tried again not long ago
         run.status, run.reason = "failed", "It did not finish (the server was restarted or a call hung). Try again."
         trace(run, "Marked as failed: it had been going on for over 45 minutes")
         n += 1
@@ -185,7 +196,7 @@ def health(db: Session, org_id: str) -> dict:
             AgentRun.created_at < datetime.now(UTC) - STUCK_AFTER,
         )
     )
-    stuck = sum(1 for r in old if working(r))
+    stuck = sum(1 for r in old if too_long(r))
     budget, used = token_budget(db, org_id), tokens_used(db, org_id)
     problems = []
     if failed:

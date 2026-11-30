@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ const json = (b: unknown, status = 200) => Promise.resolve(new Response(JSON.str
 afterEach(() => vi.restoreAllMocks());
 
 const off = { enabled: false, daily_limit: 5, all_branches: false };
-const overview: AutomationOverview = {
+const overview: AutomationOverview = { merge_check: { every_seconds: 60, at: null, problems: [] },
   model: {
     ai: true, provider: "anthropic", model: "claude-sonnet-5-5", multi: true,
     routing: [
@@ -98,7 +98,7 @@ describe("two switches, one for each thing the agent does", () => {
     await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].url).toMatch(/\/automations\/rules\/all$/);
-    expect(puts[0].body).toEqual({ event: "pr_review", enabled: true, daily_limit: 8, all_branches: true, re_review: false });
+    expect(puts[0].body).toEqual({ event: "pr_review", enabled: true, daily_limit: 8, all_branches: true, re_review: false, on_merge: false });
   });
 
   it("will not save a limit outside 1 to 50", async () => {
@@ -163,7 +163,56 @@ describe("try again, run anyway, review again", () => {
     await userEvent.click(within(pr).getByLabelText("Review again after new commits of Every repository"));
     await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0].body).toEqual({ event: "pr_review", enabled: false, daily_limit: 5, all_branches: false, re_review: true });
+    expect(puts[0].body).toEqual({ event: "pr_review", enabled: false, daily_limit: 5, all_branches: false, re_review: true, on_merge: false });
+  });
+});
+
+describe("review when a pull request is merged", () => {
+  const panel = (merge_check: object, on_merge: boolean) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const pr = overview.events.pr_review;
+      if (String(input).endsWith("/automations")) return json({ ...overview, merge_check, events: { ...overview.events, pr_review: { ...pr, all: { ...pr.all, enabled: on_merge, on_merge } } } });
+      return json({}, 404);
+    });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter><AutomationPanel /></MemoryRouter></FeedbackProvider></QueryClientProvider>);
+  };
+
+  it("saves the switch on a pull request rule only", async () => {
+    const puts = open();
+    const pr = await screen.findByLabelText("Review new pull requests");
+    expect(within(screen.getByLabelText("Investigate CI failures")).queryByLabelText(/Review merged pull requests/)).toBeNull();
+    await userEvent.click(within(pr).getByLabelText("Review merged pull requests of Every repository"));
+    await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].body).toEqual({ event: "pr_review", enabled: false, daily_limit: 5, all_branches: false, re_review: false, on_merge: true });
+  });
+
+  it("will not offer the switch when the running server is older than the page", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => (String(input).endsWith("/automations") ? json({ ...overview, merge_check: undefined }) : json({}, 404)));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter><AutomationPanel /></MemoryRouter></FeedbackProvider></QueryClientProvider>);
+    const pr = await screen.findByLabelText("Review new pull requests");
+    expect(within(pr).getByLabelText("Review merged pull requests of Every repository")).toBeDisabled();
+    expect(within(pr).getByRole("alert")).toHaveTextContent("needs a newer server");
+  });
+
+  it("says how often GitHub is asked once a rule reviews merges", async () => {
+    panel({ every_seconds: 60, at: null, problems: [] }, true);
+    const pr = await screen.findByLabelText("Review new pull requests");
+    expect(pr).toHaveTextContent("asks GitHub for merged pull requests every 60 seconds. Not checked yet");
+  });
+
+  it("shows why the check failed, and that it is off when the server turned it off", async () => {
+    panel({ every_seconds: 60, at: "2026-01-01T00:00:00Z", problems: ["shop: GitHub returned 403"] }, true);
+    expect(await within(await screen.findByLabelText("Review new pull requests")).findByRole("alert")).toHaveTextContent("shop: GitHub returned 403");
+    cleanup();
+    vi.restoreAllMocks();
+    panel({ every_seconds: 0, at: null, problems: [] }, true);
+    expect(await within(await screen.findByLabelText("Review new pull requests")).findByRole("alert")).toHaveTextContent("turned off on this server");
+  });
+
+  it("says nothing about the check while no rule reviews merges", async () => {
+    panel({ every_seconds: 60, at: null, problems: [] }, false);
+    expect(await screen.findByLabelText("Review new pull requests")).not.toHaveTextContent("asks GitHub for merged");
   });
 });
 

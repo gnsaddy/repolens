@@ -4,7 +4,8 @@ Two events today, each switched on by an admin per repository (or for all of the
 
 * **ci_failure**: a workflow run failed. RepoLens reads the log of each failed job, finds the failing tests or stack
   traces the way a pasted log is read, and starts one investigation per failure, at most `daily_limit` a day.
-* **pr_review**: a pull request was opened (or reopened, or taken out of draft). RepoLens reads the changed files as the
+* **pr_review**: a pull request was opened (or reopened, or taken out of draft), or, with the rule's merge switch, was
+  merged (found by asking GitHub: see merge_watch). RepoLens reads the changed files as the
   pull request has them and has two specialists (the developer and the security auditor) review them, at most
   `daily_limit` pull requests a day. A review needs a language model; without one the run says so and makes nothing up.
 
@@ -320,6 +321,7 @@ def _finish(
         run.investigation_ids = ids
     base = dict(detail) if detail is not None else dict(run.detail or {})
     base.pop("working", None)  # finished
+    base.pop("since", None)
     run.detail = {**base, **keep}
     agent_controls.trace(run, f"{status}: {reason}")
     db.commit()
@@ -336,7 +338,8 @@ def _again(db: Session, run: AgentRun, e: Exception, fn, args: tuple) -> bool:  
     if wait is None:
         return False
     tried = int((run.detail or {}).get("attempts", 1))
-    run.detail = {**(run.detail or {}), "attempts": tried + 1, "working": True}
+    run.detail = {**(run.detail or {}), "attempts": tried + 1}
+    agent_controls.mark_working(run)
     run.status = "started"
     run.reason = (
         f"{'The AI model was busy' if isinstance(e, agent_controls.TransientError) else 'GitHub could not be reached'} "
@@ -449,6 +452,83 @@ def _work(db: Session, run: AgentRun, full_name: str, gh_run_id: int, room: int,
     _finish(db, run, "started", f"Started {len(ids)} investigation(s)" + note, ids)
 
 
+def _start_review(
+    db: Session,
+    repo: Repository,
+    rule: AgentRule,
+    key: str,
+    title: str,
+    link: str,
+    base: str,
+    number: int,
+    full_name: str,
+    why: str,
+) -> str | None:
+    """Apply the rule's limits to one pull request: record why it is skipped, or record a run and start its review."""
+    if reviews_of(db, repo.org_id, number, repo.id) >= MAX_REVIEWS_PER_PR:
+        _skip(db, repo.org_id, rule, repo, PR, key, f"Already reviewed {MAX_REVIEWS_PER_PR} times", title, link)
+        return None
+    branch = repo.branch or repo.default_branch
+    blocked = agent_controls.gate(db, repo.org_id)
+    if blocked:
+        _skip(db, repo.org_id, rule, repo, PR, key, blocked, title, link)
+        return None
+    if not rule.all_branches and base != branch:
+        why_not = f"Not a pull request into {branch} (this rule watches only that branch)"
+        _skip(db, repo.org_id, rule, repo, PR, key, why_not, title, link)
+        return None
+    if used_today(db, repo.org_id, PR) >= rule.daily_limit:
+        why_not = f"The limit of {rule.daily_limit} reviewed pull requests a day is used"
+        _skip(db, repo.org_id, rule, repo, PR, key, why_not, title, link)
+        return None
+    run = AgentRun(
+        org_id=repo.org_id,
+        rule_id=rule.id,
+        repo_id=repo.id,
+        event=PR,
+        event_key=key,
+        status="started",
+        reason="Reading the changed files",
+        title=title,
+        link=link,
+    )
+    agent_controls.mark_working(run)
+    agent_controls.trace(
+        run,
+        f"{why} The rule for {'this repository' if rule.repo_id else 'every repository'} "
+        f"is on ({rule.daily_limit} a day"
+        f"{', every branch' if rule.all_branches else f', pull requests into {branch}'}).",
+    )
+    db.add(run)
+    db.commit()
+    _submit(work_pr, run.id, full_name, number)
+    return run.id
+
+
+def start_merged_review(db: Session, org_id: str, repo_id: str, pull: dict, full_name: str) -> str | None:
+    """A pull request that the merge check found merged. Each merge is handled once, whatever happened before it."""
+    number = pull.get("number")
+    repo = db.get(Repository, repo_id)
+    rule = rule_for(db, org_id, repo_id, PR)
+    if not number or repo is None or rule is None or not rule.on_merge:
+        return None
+    key = f"{int(number)}-merged-{repo_id}"  # with the repository: two of them can both have a pull request 7
+    if _seen(db, org_id, PR, key):
+        return None
+    return _start_review(
+        db,
+        repo,
+        rule,
+        key,
+        f"PR #{number}: {pull.get('title') or ''}"[:300],
+        str(pull.get("html_url") or "")[:500],
+        str((pull.get("base") or {}).get("ref") or ""),
+        int(number),
+        full_name,
+        f"RepoLens asked GitHub and saw that pull request #{number} was merged.",
+    )
+
+
 # ------------------------------------------------------------------------------------------------ pull request review
 def on_pull_request(db: Session, payload: dict) -> dict:
     """A pull request was opened, reopened or taken out of draft: decide, record, and review it in the background."""
@@ -471,62 +551,10 @@ def on_pull_request(db: Session, payload: dict) -> dict:
             continue
         if action == "synchronize" and not rule.re_review:
             continue  # a new commit is only reviewed when the rule says so
-        if reviews_of(db, repo.org_id, number) >= MAX_REVIEWS_PER_PR:
-            _skip(db, repo.org_id, rule, repo, PR, key, f"Already reviewed {MAX_REVIEWS_PER_PR} times", title, link)
-            continue
-        branch = repo.branch or repo.default_branch
-        blocked = agent_controls.gate(db, repo.org_id)
-        if blocked:
-            _skip(db, repo.org_id, rule, repo, PR, key, blocked, title, link)
-            continue
-        if not rule.all_branches and base != branch:
-            _skip(
-                db,
-                repo.org_id,
-                rule,
-                repo,
-                PR,
-                key,
-                f"Not a pull request into {branch} (this rule watches only that branch)",
-                title,
-                link,
-            )
-            continue
-        if used_today(db, repo.org_id, PR) >= rule.daily_limit:
-            _skip(
-                db,
-                repo.org_id,
-                rule,
-                repo,
-                PR,
-                key,
-                f"The limit of {rule.daily_limit} reviewed pull requests a day is used",
-                title,
-                link,
-            )
-            continue
-        run = AgentRun(
-            org_id=repo.org_id,
-            rule_id=rule.id,
-            repo_id=repo.id,
-            event=PR,
-            event_key=key,
-            status="started",
-            reason="Reading the changed files",
-            title=title,
-            link=link,
-        )
-        agent_controls.mark_working(run)
-        agent_controls.trace(
-            run,
-            f"GitHub reported that pull request #{number} was {action}. The rule for "
-            f"{'this repository' if rule.repo_id else 'every repository'} is on ({rule.daily_limit} a day"
-            f"{', every branch' if rule.all_branches else f', pull requests into {branch}'}).",
-        )
-        db.add(run)
-        db.commit()
-        _submit(work_pr, run.id, full, int(number))
-        started.append(run.id)
+        why = f"GitHub reported that pull request #{number} was {action}."
+        run_id = _start_review(db, repo, rule, key, title, link, base, int(number), full, why)
+        if run_id:
+            started.append(run_id)
     return {"review": started}
 
 
@@ -806,7 +834,7 @@ def describe_runs(db: Session, runs: list[AgentRun]) -> list[dict]:
 
 
 # ------------------------------------------------------------------------------------------------ the inbox
-def reviews_of(db: Session, org_id: str, number: int) -> int:
+def reviews_of(db: Session, org_id: str, number: int, repo_id: str = "") -> int:
     """How many times a pull request was reviewed (each new commit that was reviewed counts)."""
     return (
         db.scalar(
@@ -817,6 +845,7 @@ def reviews_of(db: Session, org_id: str, number: int) -> int:
                 AgentRun.event == PR,
                 AgentRun.status == "started",
                 AgentRun.event_key.like(f"{number}-%"),
+                *((AgentRun.repo_id == repo_id,) if repo_id else ()),
             )
         )
         or 0
@@ -918,6 +947,17 @@ def compose_review_comment(rows: list[PersonaRun], number: int, head: str, detai
     return "\n".join(out)[:MAX_COMMENT]
 
 
+def drop_waiting_comments(db: Session, run_id: str) -> None:
+    """A run has one comment waiting at most: what an earlier try left (even one that finished after this try began)
+    makes way. A posted or archived comment is a person's decision and stays."""
+    for d in db.scalars(
+        select(AgentDraft).where(
+            AgentDraft.run_id == run_id, AgentDraft.kind == "pr_comment", AgentDraft.status.in_(("new", "read"))
+        )
+    ):
+        db.delete(d)
+
+
 def draft_review(
     db: Session, run: AgentRun, repo: Repository, full_name: str, number: int, head: str, detail: dict
 ) -> None:
@@ -925,6 +965,7 @@ def draft_review(
     rows = [r for r in (db.get(PersonaRun, i) for i in ids) if r is not None]
     if not rows:
         return
+    drop_waiting_comments(db, run.id)
     db.add(
         AgentDraft(
             org_id=run.org_id,
@@ -1019,9 +1060,9 @@ def retry_run(db: Session, run: AgentRun, user_id: str) -> AgentRun:
     run.status, run.reason = "started", "Trying again"
     run.detail = {
         "trace": (run.detail or {}).get("trace", []),
-        "working": True,
         **({"question": run.detail["question"]} if asked and run.detail and run.detail.get("question") else {}),
     }
+    agent_controls.mark_working(run)
     agent_controls.trace(run, f"An admin chose: {kind.replace('_', ' ')}")
     db.add(
         AuditEvent(

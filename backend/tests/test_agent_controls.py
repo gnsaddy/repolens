@@ -11,6 +11,7 @@ from repolens.api import github as gh_api
 from repolens.config import get_settings
 from repolens.models import AgentDraft, AgentRun, AuditEvent, DocProposal, DriftAlert, Investigation, PersonaRun
 from repolens.services import agent_controls, agent_triggers
+from repolens.services import automations as svc
 from tests.test_automations import (  # noqa: F401  (fixtures and helpers)
     CLONE,
     ci,
@@ -313,6 +314,38 @@ def test_a_run_that_never_finished_is_marked_failed_and_the_health_page_says_so(
     assert (
         h["agent"]["failed_24h"] == 1 and any("failed in the last day" in p for p in h["problems"]) and h["ok"] is False
     )
+
+
+def test_an_old_run_tried_again_is_stuck_only_when_the_new_try_is(client, auth, ci, session, model, monkeypatch):
+    reviewed(client, auth, ci, session)
+    run = session.query(AgentRun).one()
+    run.created_at = datetime.now(UTC) - timedelta(days=1)
+    session.commit()
+    monkeypatch.setattr(svc, "_submit", lambda *a: None)  # the new try is still going on
+    assert client.post(f"/api/automations/runs/{run.id}/retry", headers=auth).status_code == 200
+    assert agent_controls.reap_stuck(session) == 0
+    assert client.get("/api/metrics/health", headers=auth).json()["agent"]["stuck"] == 0
+    session.expire_all()
+    run = session.query(AgentRun).one()
+    assert run.status == "started" and agent_controls.working(run)
+    run.detail = {**run.detail, "since": (datetime.now(UTC) - timedelta(minutes=46)).isoformat()}
+    session.commit()
+    assert agent_controls.reap_stuck(session) == 1
+
+
+def test_a_run_has_one_waiting_comment_even_when_an_earlier_try_finishes_late(client, auth, ci, session, model):
+    reviewed(client, auth, ci, session)
+    run = session.query(AgentRun).one()
+    first = session.query(AgentDraft).one().id
+    svc.work_pr(run.id, "acme/shop", 7)  # another worker for the same run finishes after the first left its comment
+    session.expire_all()
+    (only,) = session.query(AgentDraft).all()
+    assert only.id != first and only.status == "new"
+    only.status = "archived"  # a person's decision stays
+    session.commit()
+    svc.work_pr(run.id, "acme/shop", 7)
+    session.expire_all()
+    assert sorted(d.status for d in session.query(AgentDraft)) == ["archived", "new"]
 
 
 def test_a_run_that_finished_long_ago_is_never_marked_failed(client, auth, ci, session, model):

@@ -65,7 +65,8 @@ def on_issue_comment(db: Session, payload: dict) -> dict:
         why = agent_controls.gate(db, repo.org_id)
         if not why and auto.used_today(db, repo.org_id, auto.PR) >= rule.daily_limit:
             why = f"The limit of {rule.daily_limit} reviewed pull requests a day is used"
-        if not why and cmd == "review" and auto.reviews_of(db, repo.org_id, int(number)) >= auto.MAX_REVIEWS_PER_PR:
+        reviewed = auto.reviews_of(db, repo.org_id, int(number), repo.id)
+        if not why and cmd == "review" and reviewed >= auto.MAX_REVIEWS_PER_PR:
             why = f"Already reviewed {auto.MAX_REVIEWS_PER_PR} times"
         if why:
             auto._skip(db, repo.org_id, rule, repo, auto.PR, key, why, title, link)
@@ -133,6 +134,7 @@ def _work_ask(db: Session, run: AgentRun, full_name: str, number: int, question:
     body = f"### RepoLens answer\n\n> {question}\n\n{str(out.get('answer') or '').strip()}"
     if files:
         body += "\n\nFrom: " + ", ".join(f"`{f}`" for f in files)
+    auto.drop_waiting_comments(db, run.id)
     db.add(
         AgentDraft(
             org_id=run.org_id,

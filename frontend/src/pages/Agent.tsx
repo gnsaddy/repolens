@@ -1,4 +1,4 @@
-import { ChatCircleText, FileMagnifyingGlass, GitPullRequest, Lightning, Moon, ShieldCheck, UserCheck } from "@phosphor-icons/react";
+import { ChatCircleText, FileMagnifyingGlass, GitMerge, GitPullRequest, Lightning, Moon, ShieldCheck, UserCheck } from "@phosphor-icons/react";
 import AgentInbox from "@/components/AgentInbox";
 import AutomationPanel from "@/components/AutomationPanel";
 import GitHubConnection from "@/components/GitHubConnection";
@@ -19,6 +19,13 @@ const FLOWS = [
       "It reads the changed files as the pull request has them, up to ten, and the lines that changed.",
       "The Developer and the Security auditor each review them. A finding is kept only if it quotes real code.",
       "The reviews wait in the Inbox below as a draft comment. It is posted on the pull request only if an admin approves it.",
+    ],
+  },
+  {
+    icon: GitMerge, title: "A pull request is merged", steps: [
+      "With \"Review when merged\" on, RepoLens asks GitHub about every minute for merged pull requests. No webhook or public address is needed.",
+      "Only pull requests merged after you turned it on are reviewed, and each one once.",
+      "A review is made and waits in the Inbox as above, under the same daily limit, pause and token budget.",
     ],
   },
   {
@@ -48,7 +55,7 @@ const FLOWS = [
 export default function AgentPage() {
   return (
     <div className="space-y-4">
-      <PageHeader title="Agent" subtitle="Works by itself when something happens on GitHub: investigates a failed CI run and reviews a new pull request." />
+      <PageHeader title="Agent" subtitle="Works by itself when something happens on GitHub: investigates a failed CI run and reviews pull requests." />
       <Card aria-label="How the agent works">
         <CardTitle icon={ShieldCheck}>How it works</CardTitle>
         <div className="grid gap-6 md:grid-cols-2">

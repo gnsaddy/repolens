@@ -75,12 +75,17 @@ def ci(client, auth, monkeypatch):
             return httpx.Response(200, content=state["log"].encode())
         if p == "/user":
             return httpx.Response(200, json={"login": "bot"})
-        if p == "/repos/acme/shop/pulls/7":
+        numbers = state.get("pr_numbers", (7,))
+        if p in {f"/repos/acme/shop/pulls/{n}" for n in numbers}:
             pull = {"title": "Fix the user lookup", "head": {"sha": "abc123def4567890"}, "base": {"ref": "main"}}
             if "changed_files" in state:
                 pull["changed_files"] = state["changed_files"]
             return httpx.Response(200, json=pull)
-        if p == "/repos/acme/shop/pulls/7/files":
+        if p == "/repos/acme/shop/pulls":  # the list the merge check asks for
+            if state.get("list_status"):
+                return httpx.Response(state["list_status"], json={"message": "Resource not accessible"})
+            return httpx.Response(200, json=state.get("closed_pulls", []))
+        if p in {f"/repos/acme/shop/pulls/{n}/files" for n in numbers}:
             return httpx.Response(200, json=state["pr_files"])
         if p == "/repos/acme/shop/contents/app/auth.py":
             return httpx.Response(200, content=AUTH.encode())
