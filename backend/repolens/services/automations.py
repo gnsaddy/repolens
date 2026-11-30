@@ -16,6 +16,7 @@ every start is written to the audit log. Which model wrote what is kept on the r
 import logging
 import re
 import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -602,9 +603,16 @@ def _work_pr(db: Session, run: AgentRun, full_name: str, number: int, make_clien
     pull = client.get_pull(full_name, number)
     head = str((pull.get("head") or {}).get("sha") or "")
     title = str(pull.get("title") or "")
-    files = [f for f in client.pull_files(full_name, number) if f.get("status") != "removed" and f.get("filename")]
+    listed = client.pull_files(full_name, number)
+    unlisted = max(int(pull.get("changed_files") or 0) - len(listed), 0)  # more changed files than GitHub listed
+    files = [f for f in listed if f.get("status") != "removed" and f.get("filename")]
     skipped: list[dict] = [
         {"file": str(f["filename"]), "why": w} for f in files if (w := skip_reason(str(f["filename"])))
+    ]
+    skipped += [
+        {"file": str(f["filename"]), "why": "it was removed"}
+        for f in listed
+        if f.get("status") == "removed" and f.get("filename")
     ]
     files = [f for f in files if not skip_reason(str(f["filename"]))]
     files.sort(key=lambda f: -(int(f.get("additions") or 0) + int(f.get("deletions") or 0)))
@@ -681,6 +689,9 @@ def _work_pr(db: Session, run: AgentRun, full_name: str, number: int, make_clien
                 )
                 break
     done = [r for r in reviews if r["status"] == "done"]
+    unread = Counter(s["why"] for s in skipped)  # counted from the whole list: the one kept with the run is cut
+    if unlisted:
+        unread[f"GitHub's list of changed files stopped after {len(listed)}"] += unlisted
     if not done and all(agent_controls.busy(r["summary"]) for r in reviews):
         if agent_controls.next_delay(run, get_settings().automation_retry_delays) is not None:
             raise agent_controls.TransientError(
@@ -702,6 +713,7 @@ def _work_pr(db: Session, run: AgentRun, full_name: str, number: int, make_clien
         "head": head[:12],
         "files": list(texts),
         "skipped": skipped[:20],
+        "unread": dict(unread.most_common()),
         "reviews": reviews,
     }
     if not done:
@@ -715,9 +727,8 @@ def _work_pr(db: Session, run: AgentRun, full_name: str, number: int, make_clien
         return
     if agent_controls.cancelled(db, run):
         return
-    draft_review(db, run, repo, full_name, number, head, [r["id"] for r in done])
-    total = sum(r["findings"] for r in done)
-    _finish(db, run, "started", f"{len(done)} review(s) of {len(texts)} file(s): {total} finding(s)", detail=detail)
+    draft_review(db, run, repo, full_name, number, head, detail)
+    _finish(db, run, "started", review_status(detail), detail=detail)
 
 
 # ---------------------------------------------------------------------------------------------- what ran, and with what
@@ -820,17 +831,83 @@ FOOTER = (
 MAX_COMMENT = 60_000  # GitHub allows 65,536 characters
 
 
-def compose_review_comment(rows: list[PersonaRun], number: int, head: str) -> str:
-    """The reviews of one pull request as one Markdown comment. Only what the reviews say: no new claims."""
+# What a stored model error says -> what the comment says about it. The comment is public on GitHub, so it gets one of
+# these fixed phrases and never the error itself, which can name a server or quote a provider. The first match wins.
+_FAILURES = (
+    ("could not be read as a review", "the model's reply could not be read"),
+    ("token budget", "the workspace's token budget is used up"),
+    ("rejected the api key", "the model provider rejected the API key"),
+    ("model name was not recognised", "the model provider did not recognise the model name"),
+    ("limiting requests", "the model provider was limiting requests (rate limit or quota)"),
+    ("took too long", "the model took too long to reply"),
+    ("could not be reached", "the model service could not be reached"),
+)
+
+
+def failure_reason(error: str) -> str:
+    """Why a reviewer failed, in a few plain words."""
+    low = error.lower()
+    for sign, said in _FAILURES:
+        if sign in low:
+            return said
+    return "the model provider was busy or unavailable" if agent_controls.busy(error) else "it stopped with an error"
+
+
+def _failed_reviews(detail: dict) -> list[str]:
+    """One phrase for each reviewer that did not finish: who, after how many tries, and why."""
+    out = []
+    for r in detail["reviews"]:
+        if r["status"] != "done":
+            tries = f" after {r['attempts']} tries" if r.get("attempts", 1) > 1 else ""
+            name = PERSONA_NAMES.get(r["persona"], r["persona"])
+            out.append(f"the {name} review failed{tries}: {failure_reason(r['summary'])}")
+    return out
+
+
+def review_status(detail: dict) -> str:
+    """The line on the run: what was reviewed, with anything missing from it said first."""
+    done = [r for r in detail["reviews"] if r["status"] == "done"]
+    read = len(detail["files"])
+    line = f"{len(done)} review(s) of {read} file(s): {sum(r['findings'] for r in done)} finding(s)"
+    missing = _failed_reviews(detail)
+    not_read = sum(detail["unread"].values())
+    if not_read:
+        missing.append(f"{not_read} of {read + not_read} changed files were not read")
+    return f"Incomplete: {'; '.join(missing)}. {line}" if missing else line
+
+
+def compose_review_comment(rows: list[PersonaRun], number: int, head: str, detail: dict) -> str:
+    """The reviews of one pull request as one Markdown comment. It says only what the reviews say, and says first what
+    is missing from them: a reviewer that failed, changed files that were not read."""
     out = [f"### RepoLens review of #{number} at `{head[:7]}`", ""]
+    read = len(detail["files"])
+    not_read = sum(detail["unread"].values())
+    failed = _failed_reviews(detail)
+    partial = bool(failed or not_read)
+    if partial:
+        out.append("> **Partial review. Do not take it as a clean result for the whole pull request.**")
+        out += [f"> - {f[0].upper()}{f[1:]}." for f in failed]
+        if not_read:
+            why = "; ".join(f"{n} ({reason})" for reason, n in detail["unread"].items())
+            out.append(f"> - {read} of {read + not_read} changed files were read. {not_read} not read: {why}.")
+        else:
+            out.append(f"> - All {read} changed file(s) were read.")
+    else:
+        out.append(f"All {read} changed file(s) were read, and every reviewer finished.")
     models = sorted({r.model for r in rows if r.model})
-    out.append(f"_AI generated by {', '.join(models) or 'a language model'}. Findings quote the code they are about._")
-    for r in rows:
-        out += ["", f"#### {PERSONA_NAMES.get(r.persona, r.persona)}", (r.summary or "").strip() or "No summary."]
+    out += ["", f"_AI generated by {', '.join(models) or 'a language model'}. Findings quote the code they are about._"]
+    by_persona = {r.persona: r for r in rows}
+    for review in detail["reviews"]:
+        out += ["", f"#### {PERSONA_NAMES.get(review['persona'], review['persona'])}"]
+        r = by_persona.get(review["persona"])
+        if r is None:
+            out.append("**Not reviewed.** This reviewer failed, so it says nothing about the code.")
+            continue
+        out.append((r.summary or "").strip() or "No summary.")
         findings = r.findings or []
         if not findings:
             out.append("")
-            out.append("No findings.")
+            out.append(f"No findings from this reviewer in the {read} file(s) read." if partial else "No findings.")
         for f in findings:
             where = f"`{f.get('file')}:{f.get('line')}`" if f.get("line") else f"`{f.get('file')}`"
             out += ["", f"- **{f.get('severity', 'info')}**: {f.get('title', '')} ({where})"]
@@ -842,9 +919,10 @@ def compose_review_comment(rows: list[PersonaRun], number: int, head: str) -> st
 
 
 def draft_review(
-    db: Session, run: AgentRun, repo: Repository, full_name: str, number: int, head: str, persona_run_ids: list[str]
+    db: Session, run: AgentRun, repo: Repository, full_name: str, number: int, head: str, detail: dict
 ) -> None:
-    rows = [r for r in (db.get(PersonaRun, i) for i in persona_run_ids) if r is not None]
+    ids = [r["id"] for r in detail["reviews"] if r["status"] == "done"]
+    rows = [r for r in (db.get(PersonaRun, i) for i in ids) if r is not None]
     if not rows:
         return
     db.add(
@@ -854,7 +932,7 @@ def draft_review(
             run_id=run.id,
             kind="pr_comment",
             title=run.title,
-            body=compose_review_comment(rows, number, head),
+            body=compose_review_comment(rows, number, head, detail),
             meta={"repo": full_name, "number": number, "head": head, "link": run.link},
         )
     )

@@ -20,7 +20,7 @@ from . import features, fixes, gitops
 from . import risk as oracle
 from .access import Scope
 from .answer_memory import _words
-from .llm import LLMClient, LLMUnavailable, describe_failure
+from .llm import LLMClient, LLMResult, LLMUnavailable, describe_failure
 from .llm_router import Task
 
 REQUEST_MIN, REQUEST_MAX = 5, 2000
@@ -587,6 +587,16 @@ def _code_ok(path: str, code: str) -> bool | None:
 # --- running a persona --------------------------------------------------------------------------------------------
 
 
+def _reply_shape(res: LLMResult) -> str:
+    """What can be said about a reply nobody could read, without keeping its text (it can quote the code it was shown):
+    how long it is, the character it begins with, and whether the provider said it was cut off."""
+    text = res.text.strip()
+    cut = "the provider said it ran out of output room" if res.truncated else "the provider did not report it cut off"
+    if not text:
+        return f"The reply was empty, and {cut}."
+    return f"The reply had {len(text)} characters, began with {text[0]!r}, and {cut}."
+
+
 def earlier(
     db: Session, org: str, user_id: str, repo: Repository, persona: str, request: str, mode: str = "review"
 ) -> PersonaRun | None:
@@ -715,11 +725,23 @@ def run(
             task=task,
             validate=valid,
         )
-        data = parse_design(res.text) if design else features._json(res.text)
     except LLMUnavailable as e:
         raise fail("No language model is available.", e) from e
     except Exception as e:
         raise fail(f"The AI model could not write the review. {describe_failure(e, llm)}", e) from e
+    # Reading the reply is separate from the call: describe_failure looks for words and status codes, so a position
+    # such as "char 403" in a parser's message would be reported as a rejected key.
+    try:
+        data = parse_design(res.text) if design else features._json(res.text)
+        if not design and not isinstance(data.get("findings"), list):
+            raise ValueError("it has no list of findings")  # not the same as a review that found nothing
+    except ValueError as e:
+        used = (res.route or {}).get("model") or llm.model
+        raise fail(
+            f"The AI model could not write the review. Its reply could not be read as a review: {str(e)[:90]}. "
+            f"{_reply_shape(res)} (model: {used})",
+            e,
+        ) from e
     findings: list[dict] = []
     built: dict = {}
     if design:
