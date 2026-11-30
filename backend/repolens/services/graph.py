@@ -624,6 +624,19 @@ def edge_dict(e: KGEdge) -> dict:
     }
 
 
+def chunk_nodes(db: Session, org: str, chunk_ids: list[str]) -> dict[str, KGNode]:
+    """chunk id -> the node made from it. A file's node carries its first chunk's id too, as does the section or symbol
+    made from that chunk: the more specific one is returned, since the links hang on it. Without this rule the answer
+    depended on the order the database happened to return the two."""
+    rows = db.scalars(select(KGNode).where(KGNode.org_id == org, KGNode.chunk_id.in_(chunk_ids)))
+    ordered = sorted(rows, key=lambda n: (n.type in ("file", "doc"), n.id))
+    out: dict[str, KGNode] = {}
+    for n in ordered:
+        if n.chunk_id:
+            out.setdefault(n.chunk_id, n)
+    return out
+
+
 def neighbors(
     db: Session,
     org: str,
