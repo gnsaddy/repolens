@@ -3,6 +3,7 @@ import { ArrowSquareOut, FileMagnifyingGlass, GitPullRequest, Moon, PauseCircle,
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useConfirm, useToast } from "@/components/feedback";
+import Modal from "@/components/Modal";
 import { Badge, Button, Card, CardTitle, Empty, ErrorNote, Spinner, statusTone } from "@/components/ui";
 import { api, type AutomationEvent, type AutomationOverview, type AutomationRule, type AutomationRun } from "@/lib/api";
 import { timeAgo } from "@/lib/utils";
@@ -52,7 +53,7 @@ function EventCard({ event, data, title, icon, children, saved, mergeKnown = fal
       <div className="space-y-4">
         <div className="body-6 text-muted">{children}</div>
         <ul className="divide-y divide-line">{rows.map((r) => <RuleRow key={`${event}-${r.key}`} row={r} event={event} saved={saved} mergeKnown={mergeKnown} ciKnown={ciKnown} />)}</ul>
-        {!data.repositories.length && <Empty>No repository was added by a git address yet. The rule for every repository still applies to the ones you add.</Empty>}
+        {!data.repositories.length && <Empty>No repository was added by a git address yet. Only those can have their own line; the line for every repository still applies to the ones you add.</Empty>}
       </div>
     </Card>
   );
@@ -151,10 +152,23 @@ function RunItem({ r }: { r: AutomationRun }) {
   );
 }
 
-/** Admins: let RepoLens work by itself when something happens, control it, and see what it did. */
-export default function AutomationPanel() {
+export const useAutomations = () => useQuery({ queryKey: ["automations"], queryFn: () => api<AutomationOverview>("/automations"), refetchInterval: 15000 });
+
+/** What the agent did lately, in a card over the page. */
+export function RunsDialog({ runs, about, loading, onClose }: { runs: AutomationRun[]; about: string; loading: boolean; onClose: () => void }) {
+  return (
+    <Modal wide title="Recent runs" subtitle={`${about}, from the latest 30 runs`} onClose={onClose}>
+      {loading ? <Spinner /> : !runs.length ? <Empty>Nothing has run yet.</Empty> : <ul className="divide-y divide-line">{runs.map((r) => <RunItem key={r.id} r={r} />)}</ul>}
+    </Modal>
+  );
+}
+
+export type AgentView = "pulls" | "ci" | "wiki" | "setup";
+
+/** Admins: the switches for one thing the agent does, or its limits. One view at a time keeps the page short. */
+export default function AutomationPanel({ view }: { view: AgentView }) {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["automations"], queryFn: () => api<AutomationOverview>("/automations"), refetchInterval: 15000 });
+  const q = useAutomations();
   const o = q.data;
   const refresh = () => qc.invalidateQueries({ queryKey: ["automations"] });
   if (q.isLoading) return <Card><Spinner /></Card>;
@@ -162,26 +176,25 @@ export default function AutomationPanel() {
   if (!o.events || !o.controls) return <Card><p role="alert" className="body-6 text-red-600">The server is older than this page and does not send the new data. Restart the backend (it applies the new migration on start), then reload.</p></Card>;
   return (
     <div className="space-y-4">
-      <ControlsCard o={o} saved={refresh} />
-      <EventCard event="ci_failure" data={o.events.ci_failure} title="Investigate CI failures" icon={Robot} saved={refresh} ciKnown={!!o.ci_check}>
-        <p>When a GitHub Actions run fails, RepoLens reads the log of each failed job and starts an investigation for each failing test or error, the same as if you had pasted the log. If the run belongs to a pull request, a draft comment with the likely cause waits in the Inbox once the investigation has finished. Unless "Every branch" is ticked, only failures on the repository's own branch are used. RepoLens hears of a failure from a GitHub webhook, or, with "Check GitHub for failures", by asking GitHub, which needs none.</p>
-        <GitHubCheck kind="ci" data={o.events.ci_failure} check={o.ci_check} />
-      </EventCard>
-      <EventCard event="pr_review" data={o.events.pr_review} title="Review pull requests" icon={GitPullRequest} saved={refresh} mergeKnown={!!o.merge_check}>
-        <p>When a pull request is opened, reopened or taken out of draft, the Developer and the Security auditor each review the files it changes, as the pull request has them. With "Review when merged", they also review it once it is merged. RepoLens learns that a pull request was opened or got new commits only from a GitHub webhook; reviewing merged ones needs none. The reviews are kept on the Agent personas page, and a draft comment waits in the Inbox. Nothing is posted unless you approve it. This needs a language model.</p>
-        <GitHubCheck kind="merge" data={o.events.pr_review} check={o.merge_check} />
-      </EventCard>
-      <EventCard event="drift_draft" data={o.events.drift_draft} title="Draft updates for stale pages" icon={FileMagnifyingGlass} saved={refresh}>
-        <p>After an index, a wiki page that describes code that has changed gets a drafted update. It waits in the wiki proposals like any other, and nothing is written to the page until you approve it.</p>
-      </EventCard>
-      <EventCard event="watch" data={o.events.watch} title="Nightly watch" icon={Moon} saved={refresh}>
-        <p>Once a day, and at most once a week for each repository, a plain list (no model is used) of pages that have described changed code for more than 14 days is put in the Inbox.</p>
-      </EventCard>
-      <p role="note" className="rounded-lg bg-slate-50 p-3 caption-5 text-muted">Reviewing merged pull requests and checking GitHub for failed runs need only a GitHub connection (Integrations). What starts from a GitHub message also needs the webhook secret set on the server: CI failures without that check, and reviews of opened pull requests, need the events ticked in the repository's webhook, which points at <code>/api/webhooks/github</code>: <code>Workflow runs</code> and <code>Pull requests</code>. Only repositories added by their git address can have their own line; each repository's own line wins over the line for every repository.</p>
-      <Card aria-label="Recent runs">
-        <CardTitle>Recent runs</CardTitle>
-        {!o.runs.length ? <Empty>Nothing has run yet.</Empty> : <ul className="divide-y divide-line">{o.runs.map((r) => <RunItem key={r.id} r={r} />)}</ul>}
-      </Card>
+      {view === "setup" && <ControlsCard o={o} saved={refresh} />}
+      {view === "ci" && (
+        <EventCard event="ci_failure" data={o.events.ci_failure} title="Investigate CI failures" icon={Robot} saved={refresh} ciKnown={!!o.ci_check}>
+          <p>A failed GitHub Actions run is investigated, one investigation for each failing test or error. "Check GitHub for failures" needs no webhook.</p>
+          <GitHubCheck kind="ci" data={o.events.ci_failure} check={o.ci_check} />
+        </EventCard>)}
+      {view === "pulls" && (
+        <EventCard event="pr_review" data={o.events.pr_review} title="Review pull requests" icon={GitPullRequest} saved={refresh} mergeKnown={!!o.merge_check}>
+          <p>Two reviewers leave a draft in the Inbox, and nothing is posted unless you approve it. Needs a language model. Opened pull requests and new commits need a webhook; reviewing merged ones needs none.</p>
+          <GitHubCheck kind="merge" data={o.events.pr_review} check={o.merge_check} />
+        </EventCard>)}
+      {view === "wiki" && (<>
+        <EventCard event="drift_draft" data={o.events.drift_draft} title="Draft updates for stale pages" icon={FileMagnifyingGlass} saved={refresh}>
+          <p>A page that describes changed code gets a drafted update. Nothing is written to it until you approve.</p>
+        </EventCard>
+        <EventCard event="watch" data={o.events.watch} title="Nightly watch" icon={Moon} saved={refresh}>
+          <p>A list of pages out of date for more than 14 days, at most weekly for each repository (no model is used).</p>
+        </EventCard>
+      </>)}
     </div>
   );
 }

@@ -662,6 +662,7 @@ def run(
         base_sha=repo.indexed_sha,
         request=redact_stored(request)[0],
         title=request.splitlines()[0][:120],
+        notes={"mode": mode},  # kept even when the run fails, so trying again asks for the same thing
         created_by=user_id,
     )
     db.add(row)

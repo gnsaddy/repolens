@@ -124,7 +124,7 @@ flowchart LR
 
 **For everything that starts from a GitHub message:** connect GitHub, set `REPOLENS_GITHUB_WEBHOOK_SECRET`, and point a repository webhook at `<your URL>/api/webhooks/github` with the **Workflow runs**, **Pull requests** and **Issue comments** events (the stale page jobs need no webhook). GitHub must be able to reach that address. **So far it has not been tested with GitHub delivering to a public address.** Details are in [features](docs/features.md#automations-investigate-a-failed-ci-run-by-itself).
 
-![The Agent page: what starts it, the steps of each, and the Inbox where drafts wait](docs/images/agent.png)
+![The Agent page: a tab for each thing it does, with How it works and Recent runs behind buttons, and the Inbox where drafts wait](docs/images/agent.png)
 
 ## Agent personas
 
@@ -143,7 +143,7 @@ A persona is a specialist you ask yourself: pick one, a repository and what to l
 * **Nothing is run.** A finding is a lead to check, not proof, and no findings does not mean there is nothing to find.
 * **A review is private** to the person who asked for it until they share it, and it shows the tokens and estimated cost.
 
-![Agent personas: choosing a specialist, with what each one reads for](docs/images/personas.png)
+![Agent personas: pick one of six specialists, read what it looks for, and ask one question](docs/images/personas.png)
 
 ## DeepMind Wiki
 

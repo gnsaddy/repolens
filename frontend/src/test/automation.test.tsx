@@ -3,7 +3,6 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import AutomationPanel from "@/components/AutomationPanel";
 import { FeedbackProvider } from "@/components/feedback";
 import type { AutomationOverview } from "@/lib/api";
 import AgentPage from "@/pages/Agent";
@@ -48,43 +47,59 @@ const overview: AutomationOverview = { merge_check: { every_seconds: 60, at: nul
   ],
 };
 
-function open(data: AutomationOverview = overview, ui = <AutomationPanel />) {
-  const puts: { url: string; body: Record<string, unknown> }[] = [];
+const noInbox = { drafts: [], counts: { open: 0, posted: 0, archived: 0 } };
+
+/** The Agent page at an address. `answer` replaces what the server says to a request, when a test needs to. */
+function page(at: string, answer: (url: string, init?: RequestInit) => Promise<Response> | undefined) {
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const u = String(input);
-    if (init?.method === "PUT") { puts.push({ url: u, body: JSON.parse(String(init.body)) }); return json(off); }
-    if (u.endsWith("/automations")) return json(data);
-    return json({}, 404);
+    return answer(u, init) ?? (u.includes("/automations/inbox") ? json(noInbox) : json({}, 404));
   });
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter>{ui}</MemoryRouter></FeedbackProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter initialEntries={[at]}><AgentPage /></MemoryRouter></FeedbackProvider></QueryClientProvider>);
+}
+
+const PULLS = "/agent?tab=pulls", CI = "/agent?tab=ci", WIKI = "/agent?tab=wiki", SETUP = "/agent?tab=setup", RUNS = "/agent?runs=1";
+
+function open(data: AutomationOverview = overview, at = PULLS) {
+  const puts: { url: string; body: Record<string, unknown> }[] = [];
+  page(at, (u, init) => {
+    if (init?.method === "PUT") { puts.push({ url: u, body: JSON.parse(String(init.body)) }); return json(off); }
+    return u.endsWith("/automations") ? json(data) : undefined;
+  });
   return puts;
 }
 
 describe("which model wrote what", () => {
   it("marks a run as AI written with its model, or as evidence only", async () => {
-    open();
+    open(overview, RUNS);
     const runs = await screen.findByLabelText("Recent runs");
     await within(runs).findByText("CI failed on main");
     expect(runs).toHaveTextContent("AI written · claude-sonnet-5-5");
   });
 
   it("marks a run that no model wrote text for as evidence only", async () => {
-    open({ ...overview, runs: [{ ...overview.runs[0], investigations: [{ ...overview.runs[0].investigations[0], ai: false, models: [] }] }] });
+    open({ ...overview, runs: [{ ...overview.runs[0], investigations: [{ ...overview.runs[0].investigations[0], ai: false, models: [] }] }] }, RUNS);
     const runs = await screen.findByLabelText("Recent runs");
     await within(runs).findByText("evidence only");
   });
 });
 
 describe("two switches, one for each thing the agent does", () => {
-  it("shows both, off until turned on, each with its own count", async () => {
-    open();
+  it("shows the CI switches on their own tab, with their count", async () => {
+    open(overview, CI);
     const ci = await screen.findByLabelText("Investigate CI failures");
-    const pr = screen.getByLabelText("Review pull requests");
     expect(ci).toHaveTextContent("2 in the last day");
     expect(within(ci).getByLabelText("Investigate failures of shop")).toBeChecked();
+    expect(screen.queryByLabelText("Review pull requests")).toBeNull();
+  });
+
+  it("shows the pull request switches on their own tab, off until turned on", async () => {
+    open();
+    const pr = await screen.findByLabelText("Review pull requests");
     expect(within(pr).getByLabelText("Review pull requests of shop")).not.toBeChecked();
     expect(within(pr).getByLabelText("Review pull requests of Every repository")).not.toBeChecked();
-    expect(pr).toHaveTextContent("Nothing is posted unless you approve it");
+    expect(pr).toHaveTextContent("nothing is posted unless you approve it");
+    expect(screen.queryByLabelText("Investigate CI failures")).toBeNull();
   });
 
   it("saves a pull request rule with its event, limit and branch choice", async () => {
@@ -102,7 +117,7 @@ describe("two switches, one for each thing the agent does", () => {
   });
 
   it("will not save a limit outside 1 to 50", async () => {
-    const puts = open();
+    const puts = open(overview, CI);
     const ci = await screen.findByLabelText("Investigate CI failures");
     const limit = within(ci).getByLabelText("Daily limit for Every repository (ci_failure)");
     await userEvent.clear(limit);
@@ -114,7 +129,7 @@ describe("two switches, one for each thing the agent does", () => {
 
 describe("recent runs", () => {
   it("lists what ran, with the reason, the links, and the reviews with their findings and model", async () => {
-    open();
+    open(overview, RUNS);
     const runs = await screen.findByLabelText("Recent runs");
     await within(runs).findByText("CI failed on main");
     expect(within(runs).getByRole("link", { name: /CI run/ })).toHaveAttribute("href", "https://github.com/acme/shop/actions/runs/501");
@@ -132,7 +147,7 @@ describe("recent runs", () => {
 
 describe("try again, run anyway, review again", () => {
   it("shows a failed review's reason, and a button on each run that can be started again", async () => {
-    open();
+    open(overview, RUNS);
     const runs = await screen.findByLabelText("Recent runs");
     await within(runs).findByText("CI failed on main");
     expect(runs).toHaveTextContent("failed: The AI model could not write the review.");
@@ -143,13 +158,10 @@ describe("try again, run anyway, review again", () => {
 
   it("starts a run again with one request", async () => {
     const calls: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const u = String(input);
+    page(RUNS, (u, init) => {
       if (init?.method === "POST") { calls.push(u); return json({ id: "a3", status: "started" }); }
-      if (u.endsWith("/automations")) return json(overview);
-      return json({}, 404);
+      return u.endsWith("/automations") ? json(overview) : undefined;
     });
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter><AutomationPanel /></MemoryRouter></FeedbackProvider></QueryClientProvider>);
     await userEvent.click(await screen.findByRole("button", { name: "Review again" }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]).toMatch(/\/automations\/runs\/a3\/retry$/);
@@ -158,8 +170,6 @@ describe("try again, run anyway, review again", () => {
   it("saves the review new commits option on a pull request rule only", async () => {
     const puts = open();
     const pr = await screen.findByLabelText("Review pull requests");
-    const ci = screen.getByLabelText("Investigate CI failures");
-    expect(within(ci).queryByLabelText(/Review again after new commits/)).toBeNull();
     await userEvent.click(within(pr).getByLabelText("Review again after new commits of Every repository"));
     await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -169,18 +179,14 @@ describe("try again, run anyway, review again", () => {
 
 describe("checking GitHub for failed CI runs without a webhook", () => {
   const show = (ci_check: object | undefined, watch_ci: boolean) => {
-    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
-      const ci = overview.events.ci_failure;
-      if (String(input).endsWith("/automations")) return json({ ...overview, ci_check, events: { ...overview.events, ci_failure: { ...ci, all: { ...ci.all, enabled: watch_ci, watch_ci } } } });
-      return json({}, 404);
-    });
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter><AutomationPanel /></MemoryRouter></FeedbackProvider></QueryClientProvider>);
+    const ci = overview.events.ci_failure;
+    page(CI, (u) => (u.endsWith("/automations") ? json({ ...overview, ci_check, events: { ...overview.events, ci_failure: { ...ci, all: { ...ci.all, enabled: watch_ci, watch_ci } } } }) : undefined));
   };
 
-  it("saves the switch on a CI rule only", async () => {
-    const puts = open();
+  it("saves the switch on a CI rule", async () => {
+    const puts = open(overview, CI);
     const ci = await screen.findByLabelText("Investigate CI failures");
-    expect(within(screen.getByLabelText("Review pull requests")).queryByLabelText(/Check GitHub for failures/)).toBeNull();
+    expect(within(ci).queryByLabelText(/Review merged pull requests|Review again after new commits/)).toBeNull();
     await userEvent.click(within(ci).getByLabelText("Check GitHub for failures of Every repository"));
     await userEvent.click(within(ci).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -202,12 +208,8 @@ describe("checking GitHub for failed CI runs without a webhook", () => {
 
 describe("review when a pull request is merged", () => {
   const panel = (merge_check: object, on_merge: boolean) => {
-    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
-      const pr = overview.events.pr_review;
-      if (String(input).endsWith("/automations")) return json({ ...overview, merge_check, events: { ...overview.events, pr_review: { ...pr, all: { ...pr.all, enabled: on_merge, on_merge } } } });
-      return json({}, 404);
-    });
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter><AutomationPanel /></MemoryRouter></FeedbackProvider></QueryClientProvider>);
+    const pr = overview.events.pr_review;
+    page(PULLS, (u) => (u.endsWith("/automations") ? json({ ...overview, merge_check, events: { ...overview.events, pr_review: { ...pr, all: { ...pr.all, enabled: on_merge, on_merge } } } }) : undefined));
   };
 
   it("saves the switch on a pull request rule only", async () => {
@@ -215,7 +217,7 @@ describe("review when a pull request is merged", () => {
     const pr = await screen.findByLabelText("Review pull requests");
     expect(pr).toHaveTextContent("Review new commits too (needs a webhook)");
     expect(pr).toHaveTextContent("reviewing merged ones needs none");
-    expect(within(screen.getByLabelText("Investigate CI failures")).queryByLabelText(/Review merged pull requests/)).toBeNull();
+    expect(within(pr).queryByLabelText(/Check GitHub for failures/)).toBeNull();
     await userEvent.click(within(pr).getByLabelText("Review merged pull requests of Every repository"));
     await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -223,8 +225,7 @@ describe("review when a pull request is merged", () => {
   });
 
   it("will not offer the switch when the running server is older than the page", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation((input) => (String(input).endsWith("/automations") ? json({ ...overview, merge_check: undefined }) : json({}, 404)));
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter><AutomationPanel /></MemoryRouter></FeedbackProvider></QueryClientProvider>);
+    page(PULLS, (u) => (u.endsWith("/automations") ? json({ ...overview, merge_check: undefined }) : undefined));
     const pr = await screen.findByLabelText("Review pull requests");
     expect(within(pr).getByLabelText("Review merged pull requests of Every repository")).toBeDisabled();
     expect(within(pr).getByRole("alert")).toHaveTextContent("needs a newer server");
@@ -253,7 +254,7 @@ describe("review when a pull request is merged", () => {
 
 describe("controls: pause, token budget, cancel, and why a run happened", () => {
   it("shows what the agent used, what failed, and any problem", async () => {
-    open();
+    open(overview, SETUP);
     const c = await screen.findByLabelText("Controls");
     expect(c).toHaveTextContent("4,200");
     expect(c).toHaveTextContent("Failed runs in the last day: 1");
@@ -261,7 +262,7 @@ describe("controls: pause, token budget, cancel, and why a run happened", () => 
   });
 
   it("pauses the agent only after a confirmation, and resumes without one", async () => {
-    const puts = open();
+    const puts = open(overview, SETUP);
     const c = await screen.findByLabelText("Controls");
     await userEvent.click(within(c).getByRole("button", { name: /Pause the agent/ }));
     expect(puts).toHaveLength(0);
@@ -272,7 +273,7 @@ describe("controls: pause, token budget, cancel, and why a run happened", () => 
   });
 
   it("shows a paused agent and offers to resume it", async () => {
-    const puts = open({ ...overview, controls: { ...overview.controls, paused: true } });
+    const puts = open({ ...overview, controls: { ...overview.controls, paused: true } }, SETUP);
     const c = await screen.findByLabelText("Controls");
     expect(within(c).getByText("paused")).toBeInTheDocument();
     await userEvent.click(within(c).getByRole("button", { name: /Resume the agent/ }));
@@ -280,7 +281,7 @@ describe("controls: pause, token budget, cancel, and why a run happened", () => 
   });
 
   it("saves a daily token budget", async () => {
-    const puts = open();
+    const puts = open(overview, SETUP);
     const c = await screen.findByLabelText("Controls");
     await userEvent.type(within(c).getByLabelText("Daily token budget"), "50000");
     await userEvent.click(within(c).getByRole("button", { name: "Save budget" }));
@@ -290,13 +291,10 @@ describe("controls: pause, token budget, cancel, and why a run happened", () => 
 
   it("cancels a run that is going on, after a confirmation", async () => {
     const calls: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const u = String(input);
+    page(RUNS, (u, init) => {
       if (init?.method === "POST") { calls.push(u); return json({ id: "a1", status: "cancelled" }); }
-      if (u.endsWith("/automations")) return json(overview);
-      return json({}, 404);
+      return u.endsWith("/automations") ? json(overview) : undefined;
     });
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FeedbackProvider><MemoryRouter><AutomationPanel /></MemoryRouter></FeedbackProvider></QueryClientProvider>);
     const runs = await screen.findByLabelText("Recent runs");
     await within(runs).findByText("CI failed on main");
     expect(within(runs).getAllByRole("button", { name: "Cancel" })).toHaveLength(1); // only the run that is going on
@@ -308,7 +306,7 @@ describe("controls: pause, token budget, cancel, and why a run happened", () => 
   });
 
   it("shows why a run happened, and what it used", async () => {
-    open();
+    open(overview, RUNS);
     const runs = await screen.findByLabelText("Recent runs");
     await within(runs).findByText("CI failed on main");
     expect(runs).toHaveTextContent("4,200 tokens");
@@ -317,7 +315,7 @@ describe("controls: pause, token budget, cancel, and why a run happened", () => 
   });
 
   it("has a switch for stale pages and for the nightly watch, without branch options", async () => {
-    open();
+    open(overview, WIKI);
     const drift = await screen.findByLabelText("Draft updates for stale pages");
     const watch = screen.getByLabelText("Nightly watch");
     expect(within(drift).getByLabelText("Draft updates for stale pages of shop")).not.toBeChecked();
@@ -334,14 +332,67 @@ describe("an older server", () => {
   });
 });
 
-describe("agent page", () => {
-  it("explains both flows and what it never does, above the model and the switches", async () => {
-    open(overview, <AgentPage />);
+describe("the agent page keeps to one thing at a time", () => {
+  const tab = (name: RegExp) => screen.getByRole("tab", { name });
+
+  it("opens on the Inbox, with no switches, runs or explanations in the way", async () => {
+    open(overview, "/agent");
+    await screen.findByLabelText("Inbox");
+    expect(tab(/^Inbox/)).toHaveAttribute("aria-selected", "true");
+    for (const gone of ["How the agent works", "Recent runs", "Investigate CI failures", "Review pull requests", "Controls", "GitHub connection"]) expect(screen.queryByLabelText(gone)).toBeNull();
+    expect(screen.queryByLabelText("Which model runs this")).toBeNull();  // no card: each run says which model wrote it
+    expect(screen.getAllByRole("tab").map((x) => x.textContent?.replace(/ on$/, ""))).toEqual(expect.arrayContaining(["Pull requests", "CI failures", "Wiki pages", "Limits and GitHub"]));
+  });
+
+  it("moves between tabs, and marks the ones where something is switched on", async () => {
+    open(overview, "/agent");
+    await screen.findByLabelText("Inbox");
+    await waitFor(() => expect(tab(/CI failures/)).toHaveTextContent("on"));  // shop has the CI rule on
+    expect(tab(/Pull requests/)).not.toHaveTextContent(/ on$/);
+    await userEvent.click(tab(/CI failures/));
+    expect(await screen.findByLabelText("Investigate CI failures")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Inbox")).toBeNull();
+    await userEvent.click(tab(/Wiki pages/));
+    expect(await screen.findByLabelText("Nightly watch")).toBeInTheDocument();
+  });
+
+  it("explains the tab you are on, only when asked, and says what it never does", async () => {
+    open(overview, CI);
+    await userEvent.click(await screen.findByRole("button", { name: "How it works" }));
     const how = await screen.findByLabelText("How the agent works");
-    for (const t of ["A CI run fails", "A pull request is opened"]) expect(how).toHaveTextContent(t);
+    expect(how).toHaveTextContent("A CI run fails");
+    expect(how).not.toHaveTextContent("A pull request is opened");
     expect(how).toHaveTextContent("nothing reaches GitHub unless an admin posts a drafted comment");
     expect(how).toHaveTextContent("stops if they are no longer an admin");
-    expect(screen.queryByLabelText("Which model runs this")).toBeNull();  // no card: each run says which model wrote it
-    expect(await screen.findByLabelText("Investigate failures of shop")).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByLabelText("How the agent works")).toBeNull();
+    await userEvent.click(tab(/^Inbox/));
+    await userEvent.click(screen.getByRole("button", { name: "How it works" }));
+    for (const title of ["A CI run fails", "A pull request is opened", "A pull request is merged", "A page goes stale", "Every night"]) expect(await screen.findByLabelText("How the agent works")).toHaveTextContent(title);
+  });
+
+  it("counts and lists the recent runs of the tab you are on, behind a button", async () => {
+    open(overview, CI);
+    await userEvent.click(await screen.findByRole("button", { name: "Recent runs (2)" }));
+    const runs = await screen.findByLabelText("Recent runs");
+    expect(runs).toHaveTextContent("CI failed on main");
+    expect(runs).not.toHaveTextContent("PR #7");
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByLabelText("Recent runs")).toBeNull();
+    await userEvent.click(tab(/Pull requests/));
+    expect(screen.getByRole("button", { name: "Recent runs (1)" })).toBeInTheDocument();
+    await userEvent.click(tab(/Wiki pages/));
+    await userEvent.click(screen.getByRole("button", { name: "Recent runs (0)" }));
+    expect(await screen.findByLabelText("Recent runs")).toHaveTextContent("Nothing has run yet");
+  });
+
+  it("keeps a pause or a problem in sight on every tab but the one that holds the limits", async () => {
+    open({ ...overview, controls: { ...overview.controls, paused: true } }, "/agent");
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("The agent is paused");
+    expect(banner).toHaveTextContent("1 automatic run failed in the last day");
+    await userEvent.click(within(banner).getByRole("button", { name: "Open limits" }));
+    expect(await screen.findByLabelText("Controls")).toBeInTheDocument();
+    expect(screen.queryByText("The agent is paused: nothing starts by itself.")).toBeNull();
   });
 });
