@@ -12,8 +12,8 @@ resources:
 #   - ../../components/cert-manager
 
 images:
-  - { name: ghcr.io/OWNER/repolens-api, newName: ghcr.io/gnsaddy/repolens-api, newTag: "0.1.0" }
-  - { name: ghcr.io/OWNER/repolens-web, newName: ghcr.io/gnsaddy/repolens-web, newTag: "0.1.0" }
+  - { name: ghcr.io/gnsaddy/repolens-api, newTag: "0.2.6" }
+  - { name: ghcr.io/gnsaddy/repolens-web, newTag: "0.2.6" }
 
 patches:
   - target: { kind: Ingress, name: repolens }

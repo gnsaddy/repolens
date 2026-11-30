@@ -1025,6 +1025,10 @@ class AgentRule(Base):
         Boolean, default=False
     )  # false: only failures on the repository's branch
     re_review: Mapped[bool] = mapped_column(Boolean, default=False)  # pull requests: review again after a new commit
+    on_merge: Mapped[bool] = mapped_column(Boolean, default=False)  # pull requests: review each one when it is merged
+    on_merge_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # none older
+    watch_ci: Mapped[bool] = mapped_column(Boolean, default=False)  # CI failures: ask GitHub for them, no webhook
+    watch_ci_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # none older
     created_by: Mapped[str] = mapped_column(String(32), default="")  # the work runs as this person
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

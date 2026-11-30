@@ -27,7 +27,7 @@ services:
 
   api:
     logging: *logging
-    image: ghcr.io/gnsaddy/repolens-api:${REPOLENS_VERSION:-0.2.5}
+    image: ghcr.io/gnsaddy/repolens-api:${REPOLENS_VERSION:-0.2.6}
     env_file: [{ path: .env, required: false }]
     extra_hosts: ["host.docker.internal:host-gateway"]   # a model server on this machine (Linux needs this line)
     environment:
@@ -43,7 +43,7 @@ services:
 
   web:
     logging: *logging
-    image: ghcr.io/gnsaddy/repolens-web:${REPOLENS_VERSION:-0.2.5}
+    image: ghcr.io/gnsaddy/repolens-web:${REPOLENS_VERSION:-0.2.6}
     environment:
       API_UPSTREAM: http://api:8000
     depends_on: [api]

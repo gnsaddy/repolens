@@ -51,37 +51,48 @@ def working(run: AgentRun) -> bool:
 
 
 def mark_working(run: AgentRun) -> None:
-    run.detail = {**(run.detail or {}), "working": True}
+    """Work on the run starts (or starts again): remember when, since a run tried again is much older than its work."""
+    run.detail = {**(run.detail or {}), "working": True, "since": datetime.now(UTC).isoformat(timespec="seconds")}
+
+
+def too_long(run: AgentRun, now: datetime | None = None) -> bool:
+    """Whether the work going on now began longer ago than `STUCK_AFTER`. A run from before this was remembered is
+    measured from when it was made."""
+    since = (run.detail or {}).get("since")
+    began = datetime.fromisoformat(since) if since else run.created_at
+    if began.tzinfo is None:
+        began = began.replace(tzinfo=UTC)  # SQLite gives times back without a zone
+    return working(run) and (now or datetime.now(UTC)) - began > STUCK_AFTER
 
 
 def workflow_ids(run: AgentRun) -> list[str]:
-    """Ids the model calls of this run were logged under: investigations, persona reviews, a wiki draft."""
+    """Ids the model calls of this run were logged under: investigations, persona reviews, a wiki draft, and those of
+    its earlier tries. Each once, so that nothing is counted twice."""
     d = run.detail or {}
-    return [
+    ids = [
         *(run.investigation_ids or []),
         *(r["id"] for r in d.get("reviews", []) if r.get("id")),
         *d.get("workflow_ids", []),
     ]
+    return list(dict.fromkeys(ids))
 
 
 def tokens_used(db: Session, org_id: str, hours: int = 24) -> int:
-    """Tokens the agent's runs of the last day used, input and output."""
+    """Tokens the agent's runs used in the last day, input and output. What counts is when the model was called, not
+    when the run was made: an old run tried again today uses tokens today."""
     since = datetime.now(UTC) - timedelta(hours=hours)
-    ids = [
-        i
-        for run in db.scalars(select(AgentRun).where(AgentRun.org_id == org_id, AgentRun.created_at >= since))
-        for i in workflow_ids(run)
-    ]
-    if not ids:
-        return 0
-    return int(
-        db.scalar(
-            select(func.coalesce(func.sum(LLMCallEvent.input_tokens + LLMCallEvent.output_tokens), 0)).where(
-                LLMCallEvent.org_id == org_id, LLMCallEvent.workflow_id.in_(ids), LLMCallEvent.kind == "chat"
-            )
+    spent = {
+        wf: int(total or 0)
+        for wf, total in db.execute(
+            select(LLMCallEvent.workflow_id, func.sum(LLMCallEvent.input_tokens + LLMCallEvent.output_tokens))
+            .where(LLMCallEvent.org_id == org_id, LLMCallEvent.kind == "chat", LLMCallEvent.created_at >= since)
+            .group_by(LLMCallEvent.workflow_id)
         )
-        or 0
-    )
+    }
+    if not spent:
+        return 0
+    agents = {i for run in db.scalars(select(AgentRun).where(AgentRun.org_id == org_id)) for i in workflow_ids(run)}
+    return sum(total for wf, total in spent.items() if wf in agents)
 
 
 def gate(db: Session, org_id: str) -> str | None:
@@ -156,9 +167,9 @@ def reap_stuck(db: Session, org_id: str | None = None) -> int:
     if org_id:
         q = q.where(AgentRun.org_id == org_id)
     n = 0
-    for run in db.scalars(q):
-        if not working(run):
-            continue  # it finished; `started` is also what a finished run says
+    for run in db.scalars(q):  # made long enough ago to be stuck; what counts is when its work began
+        if not too_long(run):
+            continue  # it finished (`started` is also what a finished run says) or was tried again not long ago
         run.status, run.reason = "failed", "It did not finish (the server was restarted or a call hung). Try again."
         trace(run, "Marked as failed: it had been going on for over 45 minutes")
         n += 1
@@ -185,7 +196,7 @@ def health(db: Session, org_id: str) -> dict:
             AgentRun.created_at < datetime.now(UTC) - STUCK_AFTER,
         )
     )
-    stuck = sum(1 for r in old if working(r))
+    stuck = sum(1 for r in old if too_long(r))
     budget, used = token_budget(db, org_id), tokens_used(db, org_id)
     problems = []
     if failed:

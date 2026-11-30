@@ -164,6 +164,15 @@ def test_an_unknown_persona_a_short_request_and_no_model_are_refused_plainly(cli
     assert r.status_code == 409 and "needs a language model" in r.json()["detail"]
 
 
+def test_a_failed_overview_remembers_that_it_was_an_overview(client, auth, repo, model):
+    model.fail = "overloaded"
+    assert run(client, auth, repo, "architect", "Explain the design", mode="design").status_code == 409
+    (row,) = client.get("/api/personas/runs", headers=auth).json()["runs"]
+    assert row["status"] == "failed" and row["mode"] == "design"  # trying again asks for the same thing
+    got = client.get(f"/api/personas/runs/{row['id']}", headers=auth).json()
+    assert got["notes"] == {"mode": "design"} and got["request"] == "Explain the design"
+
+
 def test_a_failed_model_call_is_reported_and_a_request_naming_no_code_reads_the_main_files(
     client, auth, repo, model, session
 ):
