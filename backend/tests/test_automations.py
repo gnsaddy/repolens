@@ -11,6 +11,7 @@ from repolens.api import github as gh_api
 from repolens.config import get_settings
 from repolens.models import AgentRun, AuditEvent, Investigation, PersonaRun, Repository
 from repolens.services import automations as svc
+from repolens.services import llm
 from tests.test_chat import make_user
 from tests.test_github import TOKEN, connect
 from tests.test_personas import AUTH, SECURITY, model  # noqa: F401  (fixture: a fake model)
@@ -75,15 +76,18 @@ def ci(client, auth, monkeypatch):
         if p == "/user":
             return httpx.Response(200, json={"login": "bot"})
         if p == "/repos/acme/shop/pulls/7":
-            return httpx.Response(
-                200, json={"title": "Fix the user lookup", "head": {"sha": "abc123def4567890"}, "base": {"ref": "main"}}
-            )
+            pull = {"title": "Fix the user lookup", "head": {"sha": "abc123def4567890"}, "base": {"ref": "main"}}
+            if "changed_files" in state:
+                pull["changed_files"] = state["changed_files"]
+            return httpx.Response(200, json=pull)
         if p == "/repos/acme/shop/pulls/7/files":
             return httpx.Response(200, json=state["pr_files"])
         if p == "/repos/acme/shop/contents/app/auth.py":
             return httpx.Response(200, content=AUTH.encode())
         if p == "/repos/acme/shop/contents/backend/Dockerfile":
             return httpx.Response(200, content=b"FROM python:3.12-slim\nRUN apt-get update && apt-get upgrade -y\n")
+        if p.startswith("/repos/acme/shop/contents/app/more"):
+            return httpx.Response(200, content=b"x = 1\n")
         if p == "/repos/acme/shop/contents/logo.png":
             return httpx.Response(200, content=b"\x89PNG\x00\x00binary")
         if p.endswith("/actions/runs/501/jobs"):
@@ -763,7 +767,119 @@ def test_the_page_lists_what_a_review_did_not_read(client, auth, ci, session, mo
     turn_on_pr(client, auth)
     ci["send_pr"]()
     (r,) = client.get("/api/automations", headers=auth).json()["runs"]
-    assert {s["file"] for s in r["skipped"]} == {".env", "package-lock.json", "logo.png"}
+    assert {s["file"] for s in r["skipped"]} == {".env", "package-lock.json", "logo.png", "old.py"}
+
+
+# ------------------------------------------------------------------------------------------------ what is missing is said
+def only_read_files(ci):
+    ci["pr_files"] = [f for f in ci["pr_files"] if f["filename"] in ("app/auth.py", "backend/Dockerfile")]
+
+
+def developer_replies(monkeypatch, text, truncated=False):
+    """The Developer's model call answers with `text`; every other call is answered by the fake model."""
+    real = llm._anthropic_call
+
+    def call(system, prompt, max_tokens, cfg=None):
+        if "senior developer" in system:
+            return llm.LLMResult(text, 900, 300, truncated=truncated)
+        return real(system, prompt, max_tokens, cfg)
+
+    monkeypatch.setattr(llm, "_anthropic_call", call)
+
+
+def test_a_complete_review_says_that_everything_was_read(client, auth, ci, session, model):
+    only_read_files(ci)
+    reviewed(client, auth, ci, session)
+    (d,) = inbox(client, auth)
+    assert "All 2 changed file(s) were read, and every reviewer finished." in d["body"]
+    assert "Partial review" not in d["body"] and "Not reviewed" not in d["body"]
+    assert session.query(AgentRun).one().reason == "2 review(s) of 2 file(s): 2 finding(s)"
+
+
+def test_a_failed_reviewer_is_said_first_in_the_draft_and_on_the_run(client, auth, ci, session, model, monkeypatch):
+    only_read_files(ci)
+    model.reply = {"summary": "I looked at the lookup.", "findings": []}
+    developer_replies(monkeypatch, "[Developer review] find_user joins the name into the query")
+    reviewed(client, auth, ci, session)
+    (d,) = inbox(client, auth)
+    top = d["body"].split("####")[0]
+    assert "**Partial review. Do not take it as a clean result" in top
+    assert "> - The Developer review failed after 2 tries: the model's reply could not be read." in top
+    assert "> - All 2 changed file(s) were read." in top
+    assert "#### Developer\n**Not reviewed.** This reviewer failed" in d["body"]
+    assert "No findings from this reviewer in the 2 file(s) read." in d["body"] and "\nNo findings." not in d["body"]
+    assert "Expecting value" not in d["body"]  # the comment is public: the error itself stays in RepoLens
+    run = session.query(AgentRun).one()
+    assert run.reason == (
+        "Incomplete: the Developer review failed after 2 tries: the model's reply could not be read. "
+        "1 review(s) of 2 file(s): 0 finding(s)"
+    )
+    error = run.detail["reviews"][0]["summary"]
+    assert "Expecting value: line 1 column 2 (char 1)" in error
+    assert "began with '['" in error and "did not report it cut off" in error
+    assert "joins the name" not in error  # what the model wrote is not kept
+
+
+@pytest.mark.parametrize(
+    ("reply", "truncated", "says"),
+    [
+        ('{"summary": "I ran out of', True, "the provider said it ran out of output room"),
+        ("", False, "The reply was empty"),
+        ('{"summary": "looks fine"}', False, "it has no list of findings"),  # not a review that found nothing
+        ('["' + "a" * 500 + '", x]', False, "could not be read as a review"),  # fails past character 403
+    ],
+)
+def test_the_error_kept_for_an_unreadable_reply_says_what_can_be_known(
+    client, auth, ci, session, model, monkeypatch, reply, truncated, says
+):
+    developer_replies(monkeypatch, reply, truncated)
+    reviewed(client, auth, ci, session)
+    failed = session.query(AgentRun).one().detail["reviews"][0]
+    assert failed["status"] == "failed" and says in failed["summary"]
+    assert "API key" not in failed["summary"]
+    assert svc.failure_reason(failed["summary"]) == "the model's reply could not be read"
+
+
+def test_the_draft_counts_the_changed_files_that_were_not_read_by_reason(client, auth, ci, session, model):
+    ci["pr_files"] += [
+        {"filename": f"app/more{n}.py", "status": "modified", "additions": 1, "deletions": 0} for n in range(40)
+    ]
+    ci["changed_files"] = 60  # GitHub says 60 changed, and listed 46
+    reviewed(client, auth, ci, session)
+    run = session.query(AgentRun).one()
+    assert len(run.detail["skipped"]) == 20  # the kept list is cut, the counts are not
+    assert run.detail["unread"] == {
+        "only the 10 largest changes are read": 33,  # and logo.png, which changes no lines
+        "GitHub's list of changed files stopped after 46": 14,
+        "it may hold a secret": 1,
+        "it is a lock file": 1,
+        "it was removed": 1,
+    }
+    (d,) = inbox(client, auth)
+    top = d["body"].split("####")[0]
+    assert "Partial review" in top
+    assert "> - 10 of 60 changed files were read. 50 not read: 33 (only the 10 largest changes are read); 14 " in top
+    assert "1 (it is a lock file)" in top and "1 (it was removed)" in top
+    assert "reviewer finished" not in top
+    assert run.reason == "Incomplete: 50 of 60 changed files were not read. 2 review(s) of 10 file(s): 2 finding(s)"
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        ("This workspace's token budget is used up.", "the workspace's token budget is used up"),
+        ("The provider rejected the API key. Check it.", "the model provider rejected the API key"),
+        ("The model name was not recognised by the provider.", "the model provider did not recognise the model name"),
+        ("The provider is limiting requests (rate limit or quota).", "limiting requests"),
+        ("The model took too long to respond. Try again.", "the model took too long to reply"),
+        ("The model service could not be reached from the server. host.internal:11434", "could not be reached"),
+        ("host.internal returned 503: high demand", "busy or unavailable"),
+        ("Something at host.internal went wrong", "it stopped with an error"),
+    ],
+)
+def test_the_comment_names_a_failure_in_fixed_words_only(error, said):
+    got = svc.failure_reason(f"The AI model could not write the review. {error} (model: x / y)")
+    assert said in got and "host.internal" not in got
 
 
 def test_which_files_a_review_skips(client):
