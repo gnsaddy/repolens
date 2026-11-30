@@ -151,6 +151,10 @@ A persona is a specialist you ask yourself: pick one, a repository and what to l
 
 Open **DeepMind Wiki** in the sidebar to add READMEs, text files, web URLs, Confluence, Jira, Slack, Notion, Google Docs or SharePoint (Sources tab, optionally re-synced on a schedule), then browse, ask, explore concepts, check documentation health, review drift alerts and approve suggested edits. See [docs/features.md](docs/features.md#deepmind-wiki). To try Confluence without an instance: `python -m repolens.devtools.fake_confluence --port 8099 --token demo-token --email demo@example.com` (loopback URLs are accepted only when `REPOLENS_ENV=dev`).
 
+## User guide
+
+One page for each feature, with how to use it and what it does not do: **[docs/guide](docs/guide/README.md)**.
+
 ## Quick start
 
 You need only Docker. No clone, no build:
@@ -164,7 +168,7 @@ Open http://localhost:8080 and create a workspace (the first user is the admin).
 
 From a clone, without Docker (Python 3.11+ and Node 20+): `./run-local.sh` installs what it needs, starts the API and the web UI on SQLite at http://127.0.0.1:5173, and `./run-local.sh stop` ends it. To build the images yourself: `cp .env.example .env && docker compose up --build`.
 
-Create a workspace on the login page (first user is admin). Add a language-model key under **Settings** (or via `REPOLENS_LLM_*`), upload docs under **Knowledge → Documents**, and **Connect with GitHub** under Settings (device-flow sign-in; register an OAuth App with Device Flow enabled and paste its Client ID) to sync pull requests or use **GitHub Models** as the LLM. Anthropic uses an API key; Claude-subscription and Copilot sign-in are not offered by those vendors for third-party apps. Mount git repos under `./data/local-repos` (mounted at
+Create a workspace on the login page (first user is admin). Add a language-model key under **Settings** (or via `REPOLENS_LLM_*`), upload docs under **Knowledge → Documents**, and **Connect with GitHub** under Settings (device-flow sign-in; register an OAuth App with Device Flow enabled and paste its Client ID) to sync pull requests. Anthropic uses an API key; Claude-subscription and Copilot sign-in are not offered by those vendors for third-party apps. Mount git repos under `./data/local-repos` (mounted at
 `/mnt/repos`) or add an https/ssh Git URL. Out of the box `LLM_PROVIDER=heuristic` and `EMBEDDING_PROVIDER=hash` call no AI service:
 retrieval, git-history correlation and ranking work without any model (GitHub, Jira and the like still need the network when you connect them); set `anthropic`/`openai` for LLM
 narrative synthesis (and `REPOLENS_PRICING_JSON` for cost estimates).

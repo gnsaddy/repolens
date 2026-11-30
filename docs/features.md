@@ -1,5 +1,7 @@
 # Implemented features
 
+This is the detailed reference: what is built, its limits and how it was tested. To learn to use RepoLens, start with the [user guide](guide/README.md).
+
 Legend: ✅ built and tested · ⚠️ built, tested only with mocks/offline defaults · ❌ not built
 
 ## Ingestion
@@ -12,7 +14,7 @@ Legend: ✅ built and tested · ⚠️ built, tested only with mocks/offline def
 * ✅ GitHub push webhook re-indexing (HMAC-verified)
 * ✅ **Failed indexes try again, and changed repositories are re-indexed daily:** a failure that can pass by itself (a timeout, a dropped connection) is tried again after 1 minute and again after 5 (`REPOLENS_INDEX_RETRY_DELAYS`, a list of seconds; empty turns it off). A wrong path, address, branch or password is not retried, because trying again cannot fix it. The Repositories page shows the real reason ("git log timed out"), not a fixed "check the path". Once a day (`REPOLENS_AUTO_REINDEX_HOURS`, 24; 0 turns it off) each repository is asked cheaply whether it changed (`git ls-remote` for a clone, the branch head for a local path), and only the ones that did, whose last index failed, or that were cut short by a restart are indexed again. The first check runs 15 minutes after the server starts and then every `REPOLENS_AUTO_REINDEX_HOURS`, so a restart starts that wait again. Each repository card shows when it was last checked. When a check fails, the card says so in plain words (a rejected saved token, a folder that does not exist on the server, a missing branch, a host that cannot be reached), and the repository list marks it, so an index that is going stale does not look healthy. The next check or index that works clears the message.
 * ✅ Private clones use the connected GitHub token via an environment-passed header, only for the host it was issued for; URLs with embedded credentials are rejected
-* ❌ GitLab / Bitbucket, GitHub App installation flow
+* ⚠️ Bitbucket Cloud and Server (browse and add; see Bitbucket below, tested with fake servers). ❌ GitLab browsing, GitHub App installation flow
 
 ## Retrieval and knowledge graph
 * ✅ **One world per repository in the graph:** with more than one repository the graph gives each its own labelled region, repositories that are linked are drawn nearer to each other and unrelated ones apart, and a link that crosses from one repository into another is drawn as an amber dashed bridge. A single repository looks as before. "All sources" gives each repository its own share of the nodes (120 each, at most 400 in all), so a bigger repository no longer crowds a smaller one out of the picture.
@@ -32,7 +34,7 @@ Legend: ✅ built and tested · ⚠️ built, tested only with mocks/offline def
 * ✅ Hypotheses with a heuristic confidence (capped at 92%, labelled as not a probability); root cause stays *unconfirmed* until a human reviews it
 * ✅ Human review → verified incident memory; cached synthesis; budget-aware LLM fallback
 * ⚠️ Narrative synthesis with Anthropic / OpenAI-compatible (tested with mocks); the GitHub Models provider is retired by GitHub (30 July 2026)
-* ❌ Separate Blue/Red/Judge/Oracle-as-agent roles, fix generation, adversarial review, sandboxed test execution
+* ⚠️ Suggested fixes on a confirmed investigation, applied only with approval (see Suggested fixes below). An opt in independent review is below too. ❌ Separate Blue/Red/Judge/Oracle-as-agent roles, sandboxed test execution
 
 ### Requests are not investigated
 
