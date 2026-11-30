@@ -13,6 +13,13 @@ MAX_LOG = 2_000_000
 MAX_FAILURES = 50
 DETAIL_CAP = 6000
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+# What GitHub Actions puts before every line of a downloaded job log: UTC with seven decimals and one space. A program's
+# own times are written differently and stay.
+GITHUB_STAMP = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z ?", re.M)
+
+
+def strip_github_stamps(text: str) -> str:
+    return GITHUB_STAMP.sub("", text)
 
 
 @dataclass
@@ -196,7 +203,8 @@ def parse_ci_log(raw: str) -> tuple[str, list[Failure]]:
     """Detect the format and return (format, failures). Identical failures are merged with a count."""
     if len(raw) > MAX_LOG:
         raise CiLogError("Log is larger than 2 MB. Upload only the failing job's output.")
-    text = ANSI.sub("", raw.replace("\r\n", "\n"))
+    # every parser looks at the start of a line, so the stamps go first (the indentation after them is kept)
+    text = strip_github_stamps(ANSI.sub("", raw.replace("\r\n", "\n")))
     if not text.strip():
         raise CiLogError("The log is empty")
     head = text.lstrip()[:200]
