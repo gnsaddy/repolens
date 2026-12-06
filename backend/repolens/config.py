@@ -121,6 +121,7 @@ class Settings(BaseSettings):
     # Investigation limits
     max_investigation_loops: int = 2
     run_jobs_inline: bool = False  # tests: run background jobs synchronously
+    background_loops: bool = True  # tests turn this off (the loops share the test connection)
     # Telemetry
     otlp_endpoint: str = ""
     service_name: str = "repolens-api"

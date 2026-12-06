@@ -244,13 +244,15 @@ async def lifespan(app: FastAPI):
     register_job("system-sampler", sysmetrics.INTERVAL)
     register_job("retention", 24 * 3600, 600)
     register_job("agent-watch", 24 * 3600, 900)
-    tasks = [
-        asyncio.create_task(_source_scheduler()),
-        asyncio.create_task(_investigation_reaper()),
-        asyncio.create_task(_system_sampler()),
-        asyncio.create_task(_retention_sweeper()),  # was written but never started, so the daily clean-up never ran
-        asyncio.create_task(_agent_watcher()),
-    ]
+    tasks: list[asyncio.Task[None]] = []
+    if s.background_loops:
+        tasks = [
+            asyncio.create_task(_source_scheduler()),
+            asyncio.create_task(_investigation_reaper()),
+            asyncio.create_task(_system_sampler()),
+            asyncio.create_task(_retention_sweeper()),  # was written but never started, so the daily clean-up never ran
+            asyncio.create_task(_agent_watcher()),
+        ]
     if s.auto_reindex_hours > 0 and not s.run_jobs_inline:
         register_job("daily-reindex", s.auto_reindex_hours * 3600, 900)
         tasks.append(asyncio.create_task(_auto_reindexer(s.auto_reindex_hours)))
@@ -258,7 +260,7 @@ async def lifespan(app: FastAPI):
         every = max(s.merge_check_seconds, 30.0)
         register_job("merge-check", every, 20)
         tasks.append(asyncio.create_task(_merge_watcher(every)))
-    if s.checkout_ttl_days > 0:
+    if s.checkout_ttl_days > 0 and s.background_loops:
         register_job("checkout-cleanup", 6 * 3600, 600)
         tasks.append(asyncio.create_task(_checkout_janitor()))
     yield
