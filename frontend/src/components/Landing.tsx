@@ -5,11 +5,14 @@ import {
 import { useEffect, useRef, useState, type ElementType, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Footer, Nav, REPO_URL } from "@/components/LandingChrome";
+import { HowItFits, ProductTour, useInView } from "@/components/LandingTour";
 import { cn } from "@/lib/utils";
 import { APP_VERSION } from "@/lib/version";
 
 
 const NAV = [
+  { href: "#tour", label: "See it" },
+  { href: "/install", label: "Install" },
   { href: "#features", label: "Features" },
   { href: "#ask", label: "How Ask works" },
   { href: "#intelligence", label: "Repo intelligence" },
@@ -89,7 +92,8 @@ const FAQ = [
   { q: "Can I use a model that runs on my machine?", a: "Yes. Settings can connect a local model server such as Ollama or LM Studio, as well as hosted providers. This is new and has not yet been tried against every server." },
   { q: "Who can see which repositories?", a: "People are viewers, members or admins, and access can be set per repository. Admins can read the audit log." },
   { q: "Has it been audited?", a: `No. This is a ${APP_VERSION} release without an independent security audit or a compliance certification. The code is open, so you can read it.` },
-  { q: "How do I run it?", a: "With Docker. The quick start in the README needs one command and nothing else installed." },
+  { q: "Is there a hosted version?", a: "No. RepoLens runs on your own computer or server, so there is nothing to sign up for with us. The Install page has the steps, and Docker is the shortest way." },
+  { q: "How do I run it?", a: "With Docker. After you download one file, a single command starts it. The Install page walks through it, and also shows how to run it from a clone or on Kubernetes." },
   { q: "What does it cost?", a: "Nothing. It is open source under the Apache 2.0 license and runs on your own server." },
 ] as const;
 
@@ -100,20 +104,6 @@ const TAGLINE = [
 ];
 
 const reduced = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-/** True once the element has scrolled into view (and stays true). Without IntersectionObserver it is simply true. */
-function useInView<T extends HTMLElement>(margin = "0px 0px -10% 0px") {
-  const ref = useRef<T | null>(null);
-  const [shown, setShown] = useState(() => typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    const el = ref.current;
-    if (shown || !el) return;
-    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { setShown(true); io.disconnect(); } }, { rootMargin: margin });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [shown, margin]);
-  return [ref, shown] as const;
-}
 
 /** Fades and lifts a block into place the first time it scrolls into view. */
 function Reveal({ children, className, as: Tag = "div" }: { children: ReactNode; className?: string; as?: ElementType }) {
@@ -251,6 +241,13 @@ export default function Landing({ card }: { card: ReactNode }) {
           <Reveal><TaglineReveal /></Reveal>
         </section>
 
+        <section id="tour" aria-label="See it in action" className="mx-auto max-w-[1200px] scroll-mt-16 px-4 py-24">
+          <Reveal>
+            <SectionHead title="See it in action">Pick a job to see what the result looks like before you install anything.</SectionHead>
+            <ProductTour />
+          </Reveal>
+        </section>
+
         <section id="features" aria-label="What you can do" className="mx-auto max-w-[1200px] scroll-mt-16 px-4 py-24">
           <Reveal>
             <SectionHead title="What you can do with it">Jobs that usually cost an afternoon, each with the evidence next to the answer.</SectionHead>
@@ -292,6 +289,7 @@ export default function Landing({ card }: { card: ReactNode }) {
         <section id="how" aria-label="How it works" className="mx-auto max-w-[1200px] scroll-mt-16 px-4 py-24">
           <Reveal>
             <SectionHead title="How it works">Three steps, and nothing changes in your code until you say so.</SectionHead>
+            <div className="mb-12"><HowItFits /></div>
             <ol className="grid gap-6 md:grid-cols-3">
               {STEPS.map(({ icon: Icon, title, text }, i) => (
                 <li key={title} className={cardCls}><div className={iconTile}><Icon size={20} aria-hidden /></div><h3 className="title-3 text-l-text"><span className="text-l-muted">{i + 1}. </span>{title}</h3><p className="body-6 mt-2 text-l-muted">{text}</p></li>))}
@@ -347,6 +345,7 @@ export default function Landing({ card }: { card: ReactNode }) {
             <h2 className="heading-4 md:heading-3 mx-auto max-w-[680px] text-l-text">Ask your first question.</h2>
             <p className="body-3 mx-auto mt-4 max-w-[680px] text-l-muted">Free and open source. It runs on your own server, so there is no account with us and no credit card.</p>
             <a href="#sign-in" className="button-lg mt-8 inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-brand px-3 py-2 text-white transition-colors duration-300 ease-land hover:bg-brand-600 active:scale-[0.98]">Sign in or create a workspace <ArrowRight size={20} aria-hidden /></a>
+            <p className="body-6 mt-4 text-l-muted">Nothing is hosted for you. <Link className="text-l-link hover:underline" to="/install">See how to install it</Link> on your own computer or server.</p>
           </Reveal>
         </section>
       </main>

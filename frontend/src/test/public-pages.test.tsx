@@ -182,3 +182,36 @@ describe("day mode really is light", () => {
     });
   }
 });
+
+describe("Install page", () => {
+  it("opens without signing in and gives the three ways to run it, with the real commands", async () => {
+    open("/install");
+    expect(await screen.findByRole("heading", { level: 1, name: "Install RepoLens AI" })).toBeInTheDocument(); // not bounced to the sign in page
+    for (const h of ["Before you start", "Option 1: Docker, the shortest way", "Option 2: From a clone, without Docker", "Option 3: Kubernetes or a shared server", "Once it is running", "Before you share it with a team"])
+      expect(screen.getByRole("heading", { level: 2, name: h })).toBeInTheDocument();
+    expect(screen.getByText("docker compose -f docker-compose.release.yml up -d")).toBeInTheDocument();
+    expect(screen.getByText(/^curl -O https:\/\/raw\.githubusercontent\.com\/gnsaddy\/repolens\/main\/docker-compose\.release\.yml$/)).toBeInTheDocument();
+    expect(screen.getByText(/^curl\.exe -O /)).toBeInTheDocument(); // PowerShell's curl is another command
+    expect(screen.getByText(/\.\/run-local\.sh$/)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Option 3: Kubernetes or a shared server" })).toHaveTextContent("have not yet been tried on a real cluster");
+    expect(screen.getByRole("link", { name: "Security page" })).toHaveAttribute("href", "/security#data");
+  });
+
+  it("copies a command and says so", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    open("/install");
+    await userEvent.click(await screen.findByRole("button", { name: "Copy: Stop with Docker" }));
+    expect(writeText).toHaveBeenCalledWith("docker compose -f docker-compose.release.yml down");
+    expect(await screen.findByText("Copied")).toBeInTheDocument();
+  });
+
+  it("is reachable from the sign in page, the top menu and the footer", async () => {
+    open("/login");
+    const footer = (await screen.findAllByRole("contentinfo"))[0];
+    expect(within(footer).getByRole("link", { name: "Install" })).toHaveAttribute("href", "/install");
+    expect(screen.getAllByRole("link", { name: "Install" }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole("link", { name: "See how to install it" })).toHaveAttribute("href", "/install");
+    expect(screen.getByLabelText("Questions and answers")).toHaveTextContent("Is there a hosted version?");
+  });
+});

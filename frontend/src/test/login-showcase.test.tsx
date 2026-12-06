@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "@/lib/auth";
@@ -65,6 +66,32 @@ describe("sign in page", () => {
     expect(intel).toHaveTextContent("(illustration)"); // the sample bars and graph say they are not real data
     expect(screen.getByLabelText("How you benefit")).toHaveTextContent("You stay in control");
     expect(screen.getByLabelText("Best practices").querySelectorAll("li").length).toBe(6);
+  });
+
+  it("shows what each job looks like in a drawn window, switched by tabs, and says it is an illustration", async () => {
+    show();
+    const tour = await screen.findByLabelText("See it in action");
+    const tabs = within(tour).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual([expect.stringContaining("Ask"), expect.stringContaining("Investigate"), expect.stringContaining("Build a feature"), expect.stringContaining("Agent")]);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(within(tour).getByRole("tabpanel")).toHaveTextContent("Where is the discount applied to an order total?");
+    await userEvent.click(tabs[1]);
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(within(tour).getByRole("tabpanel")).toHaveTextContent("likelihood");
+    await userEvent.click(tabs[2]);
+    expect(within(tour).getByRole("tabpanel")).toHaveTextContent("It has not been run");
+    await userEvent.click(tabs[3]);
+    expect(within(tour).getByRole("tabpanel")).toHaveTextContent("You press Post");
+    expect(tour).toHaveTextContent("Illustration with invented names and numbers");
+    tabs[3].focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true"); // the arrow keys move through the tabs and wrap round
+  });
+
+  it("draws where RepoLens fits: sources in, one index, results out", async () => {
+    show();
+    const fit = await screen.findByLabelText("Where RepoLens fits");
+    for (const t of ["Repositories", "Documents", "Tickets", "One index on your server", "Answers", "Graph", "Investigations", "Agent"]) expect(fit).toHaveTextContent(t);
   });
 
   it("shows the tagline in full when the visitor asks for less motion", async () => {

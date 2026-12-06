@@ -18,6 +18,7 @@ import Login, { SsoComplete } from "./pages/Login";
 import About from "./pages/About";
 import Security from "./pages/Security";
 import Faq from "./pages/Faq";
+import Install from "./pages/Install";
 import Dashboard from "./pages/Dashboard";
 const Repositories = lazy(() => import("./pages/Repositories"));
 const Knowledge = lazy(() => import("./pages/Knowledge"));
@@ -155,6 +156,7 @@ export default function App() {
       <Route path="/about" element={<About />} />
       <Route path="/security" element={<Security />} />
       <Route path="/faq" element={<Faq />} />
+      <Route path="/install" element={<Install />} />
       <Route element={<Shell />}>
         <Route index element={<Dashboard />} />
         <Route path="ask" element={<Ask />} />
