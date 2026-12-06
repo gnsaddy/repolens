@@ -88,6 +88,22 @@ describe("sign in page", () => {
     expect(tabs[0]).toHaveAttribute("aria-selected", "true"); // the arrow keys move through the tabs and wrap round
   });
 
+  it("shows real screens of the app, one tab each, cropped to the screen and labelled as using invented repositories", async () => {
+    show();
+    const screens = await screen.findByLabelText("Real screens");
+    const tabs = within(screens).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual(["Ask", "Investigation", "Graph", "Change Risk", "Agent personas"]);
+    const img = within(screens).getByRole("img");
+    expect(img).toHaveAttribute("src", "/screens/ask.png");
+    expect(img.getAttribute("alt")).toMatch(/Ask chat/);
+    expect(screens).toHaveTextContent("A real screen from the app, using invented repositories");
+    await userEvent.click(tabs[1]);
+    expect(within(screens).getByRole("img")).toHaveAttribute("src", "/screens/investigation.png");
+    expect(within(screens).getByRole("tabpanel")).toHaveTextContent("unconfirmed until a person confirms it");
+    await userEvent.click(tabs[4]);
+    expect(within(screens).getByRole("img")).toHaveAttribute("src", "/screens/personas.png");
+  });
+
   it("draws where RepoLens fits: sources in, one index, results out", async () => {
     show();
     const fit = await screen.findByLabelText("Where RepoLens fits");

@@ -5,6 +5,7 @@ import {
 import { useEffect, useRef, useState, type ElementType, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Footer, Nav, REPO_URL } from "@/components/LandingChrome";
+import { RealScreens } from "@/components/LandingScreens";
 import { HowItFits, ProductTour, useInView } from "@/components/LandingTour";
 import { cn } from "@/lib/utils";
 import { APP_VERSION } from "@/lib/version";
@@ -245,6 +246,13 @@ export default function Landing({ card }: { card: ReactNode }) {
           <Reveal>
             <SectionHead title="See it in action">Pick a job to see what the result looks like before you install anything.</SectionHead>
             <ProductTour />
+          </Reveal>
+        </section>
+
+        <section id="screens" aria-label="Real screens" className="scroll-mt-16 border-y border-l-line bg-l-sunk px-4 py-24">
+          <Reveal className="mx-auto max-w-[1200px]">
+            <SectionHead title="The real app">Screens taken from the running app, so you know what you are installing.</SectionHead>
+            <RealScreens />
           </Reveal>
         </section>
 
