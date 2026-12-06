@@ -18,7 +18,7 @@ The agent starts work by itself when something happens on GitHub. It only drafts
 
 **How it works** explains the current tab. **Recent runs** shows what it did, why, and the buttons to try again.
 
-Everything is off until you turn it on. Set the switches for **every repository** or for one, then press **Save** on that row. A change you have not saved does nothing.
+Everything is off until you turn it on. Set the switches for **every repository** or for one. A tick or untick is saved at once, and a toast says what changed. Only the **At most N a day** number has its own **Save limit** button (or press Enter).
 
 ## Before you start
 

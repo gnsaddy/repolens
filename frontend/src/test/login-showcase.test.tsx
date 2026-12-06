@@ -18,7 +18,7 @@ describe("sign in page", () => {
     const about = await screen.findByLabelText("About RepoLens AI");
     expect(within(about).getByRole("heading", { name: "A living wiki for your code and docs." })).toBeInTheDocument();
     const can = within(about).getByLabelText("What you can do");
-    for (const t of ["Ask your docs and code", "Catch stale pages", "See how it connects", "Find the root cause"]) expect(can).toHaveTextContent(t);
+    for (const t of ["Ask your docs and code", "Catch stale pages", "See how it connects", "Find the root cause", "Draft a feature", "Let an agent watch"]) expect(can).toHaveTextContent(t);
     const trust = within(about).getByLabelText("Why you can trust it");
     expect(trust).toHaveTextContent("Your data stays on your server");
     expect(trust).toHaveTextContent("People decide, not the AI");
@@ -61,7 +61,7 @@ describe("sign in page", () => {
     for (const t of ["You ask", "It searches", "It checks the sources", "You get an answer you can verify"]) expect(ask).toHaveTextContent(t);
     expect(ask).toHaveTextContent("Illustration of the answer format");
     const intel = screen.getByLabelText("Repo intelligence");
-    for (const t of ["Knowledge graph", "Blast radius", "Change risk", "Who to ask", "Stale docs", "Root cause"]) expect(intel).toHaveTextContent(t);
+    for (const t of ["Knowledge graph", "Blast radius", "Change risk", "Who to ask", "Stale docs", "Root cause", "Systems of repositories", "Quality checks", "Specialist reviews"]) expect(intel).toHaveTextContent(t);
     expect(intel).toHaveTextContent("(illustration)"); // the sample bars and graph say they are not real data
     expect(screen.getByLabelText("How you benefit")).toHaveTextContent("You stay in control");
     expect(screen.getByLabelText("Best practices").querySelectorAll("li").length).toBe(6);

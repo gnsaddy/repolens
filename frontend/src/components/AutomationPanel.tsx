@@ -14,32 +14,44 @@ const PERSONA_NAMES: Record<string, string> = { developer: "Developer", "securit
 const EVENT_LABEL: Record<EventKey, string> = { ci_failure: "CI failure", pr_review: "pull request review", drift_draft: "stale page", watch: "nightly watch" };
 const WHAT: Record<EventKey, string> = { ci_failure: "Investigate failures of", pr_review: "Review pull requests of", drift_draft: "Draft updates for stale pages of", watch: "Watch" };
 
+type Patch = Partial<Pick<AutomationRule, "enabled" | "daily_limit" | "all_branches" | "re_review" | "on_merge" | "watch_ci">>;
+const OPTION_NAME = { enabled: "", daily_limit: "limit ", all_branches: "every branch ", re_review: "review new commits ", on_merge: "review when merged ", watch_ci: "check GitHub " };
+
+/** One line of switches. A tick saves at once; only the daily limit, a number to type, has its own Save. */
 function RuleRow({ row, event, saved, mergeKnown, ciKnown }: { row: Row; event: EventKey; saved: () => void; mergeKnown: boolean; ciKnown: boolean }) {
   const toast = useToast();
-  const [on, setOn] = useState(row.rule.enabled);
   const [limit, setLimit] = useState(String(row.rule.daily_limit));
-  const [all, setAll] = useState(row.rule.all_branches);
-  const [again, setAgain] = useState(!!row.rule.re_review);
-  const [merge, setMerge] = useState(!!row.rule.on_merge);
-  const [watch, setWatch] = useState(!!row.rule.watch_ci);
-  useEffect(() => { setOn(row.rule.enabled); setLimit(String(row.rule.daily_limit)); setAll(row.rule.all_branches); setAgain(!!row.rule.re_review); setMerge(!!row.rule.on_merge); setWatch(!!row.rule.watch_ci); }, [row.rule]);
+  useEffect(() => setLimit(String(row.rule.daily_limit)), [row.rule.daily_limit]);
   const n = Number(limit);
   const valid = Number.isInteger(n) && n >= 1 && n <= 50;
   const save = useMutation({
-    mutationFn: () => api<AutomationRule>(`/automations/rules/${row.key}`, { method: "PUT", json: { event, enabled: on, daily_limit: n, all_branches: all, re_review: again, on_merge: merge, watch_ci: watch } }),
-    onSuccess: () => { saved(); toast(`${row.name}: ${on ? "on" : "off"}`); },
+    mutationFn: (p: Patch) => api<AutomationRule>(`/automations/rules/${row.key}`, { method: "PUT", json: {
+      event, enabled: row.rule.enabled, daily_limit: row.rule.daily_limit, all_branches: row.rule.all_branches,
+      re_review: !!row.rule.re_review, on_merge: !!row.rule.on_merge, watch_ci: !!row.rule.watch_ci, ...p } }),
+    onSuccess: (_d, p) => {
+      saved();
+      const k = (Object.keys(p) as (keyof Patch)[])[0];
+      toast(`${row.name}: ${OPTION_NAME[k]}${k === "daily_limit" ? `${p.daily_limit} a day` : p[k] ? "on" : "off"}`);
+    },
   });
-  const dirty = on !== row.rule.enabled || n !== row.rule.daily_limit || all !== row.rule.all_branches || again !== !!row.rule.re_review || merge !== !!row.rule.on_merge || watch !== !!row.rule.watch_ci;
+  // while a save is going on, show what was just ticked; if it fails, the saved state comes back
+  const r = save.isPending && save.variables ? { ...row.rule, ...save.variables } : row.rule;
+  const busy = save.isPending;
+  const limitChanged = n !== row.rule.daily_limit;
   const branches = event === "ci_failure" || event === "pr_review";
   return (
     <li className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3">
-      <label className="flex min-w-48 flex-1 items-center gap-2 title-4"><input type="checkbox" aria-label={`${WHAT[event]} ${row.name}`} checked={on} onChange={(e) => setOn(e.target.checked)} />{row.name}</label>
-      {event !== "watch" && <label className="flex items-center gap-2 caption-5 text-muted">At most<input aria-label={`Daily limit for ${row.name} (${event})`} className="h-8 w-16 rounded-lg border border-line bg-white px-2 body-6 text-ink" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} />a day</label>}
-      {branches && <label className="flex items-center gap-2 caption-5 text-muted"><input type="checkbox" aria-label={`Every branch of ${row.name} (${event})`} checked={all} onChange={(e) => setAll(e.target.checked)} />Every branch</label>}
-      {event === "pr_review" && <label className="flex items-center gap-2 caption-5 text-muted" title="Review the pull request again each time a new commit is pushed, at most five times. RepoLens learns of new commits only from a GitHub webhook."><input type="checkbox" aria-label={`Review again after new commits of ${row.name}`} checked={again} onChange={(e) => setAgain(e.target.checked)} />Review new commits too (needs a webhook)</label>}
-      {event === "pr_review" && <label className="flex items-center gap-2 caption-5 text-muted" title="Review each pull request when it is merged. RepoLens asks GitHub, so no webhook is needed. Only merges after you save this are reviewed."><input type="checkbox" disabled={!mergeKnown} aria-label={`Review merged pull requests of ${row.name}`} checked={merge} onChange={(e) => setMerge(e.target.checked)} />Review when merged</label>}
-      {event === "ci_failure" && <label className="flex items-center gap-2 caption-5 text-muted" title="RepoLens asks GitHub for failed runs, so no webhook is needed. Only runs that fail after you save this are investigated."><input type="checkbox" disabled={!ciKnown} aria-label={`Check GitHub for failures of ${row.name}`} checked={watch} onChange={(e) => setWatch(e.target.checked)} />Check GitHub for failures</label>}
-      <Button size="sm" variant="outline" disabled={!dirty || !valid || save.isPending} onClick={() => save.mutate()}>Save</Button>
+      <label className="flex min-w-48 flex-1 items-center gap-2 title-4"><input type="checkbox" disabled={busy} aria-label={`${WHAT[event]} ${row.name}`} checked={r.enabled} onChange={(e) => save.mutate({ enabled: e.target.checked })} />{row.name}</label>
+      {event !== "watch" && (
+        <span className="flex items-center gap-2 caption-5 text-muted">
+          <label className="flex items-center gap-2">At most<input aria-label={`Daily limit for ${row.name} (${event})`} className="h-8 w-16 rounded-lg border border-line bg-white px-2 body-6 text-ink" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && valid && limitChanged && !busy) save.mutate({ daily_limit: n }); }} />a day</label>
+          {limitChanged && <Button size="sm" variant="outline" disabled={!valid || busy} onClick={() => save.mutate({ daily_limit: n })}>Save limit</Button>}
+        </span>)}
+      {branches && <label className="flex items-center gap-2 caption-5 text-muted"><input type="checkbox" disabled={busy} aria-label={`Every branch of ${row.name} (${event})`} checked={r.all_branches} onChange={(e) => save.mutate({ all_branches: e.target.checked })} />Every branch</label>}
+      {event === "pr_review" && <label className="flex items-center gap-2 caption-5 text-muted" title="Review the pull request again each time a new commit is pushed, at most five times. RepoLens learns of new commits only from a GitHub webhook."><input type="checkbox" disabled={busy} aria-label={`Review again after new commits of ${row.name}`} checked={!!r.re_review} onChange={(e) => save.mutate({ re_review: e.target.checked })} />Review new commits too (needs a webhook)</label>}
+      {event === "pr_review" && <label className="flex items-center gap-2 caption-5 text-muted" title="Review each pull request when it is merged. RepoLens asks GitHub, so no webhook is needed. Only merges after you turn this on are reviewed."><input type="checkbox" disabled={!mergeKnown || busy} aria-label={`Review merged pull requests of ${row.name}`} checked={!!r.on_merge} onChange={(e) => save.mutate({ on_merge: e.target.checked })} />Review when merged</label>}
+      {event === "ci_failure" && <label className="flex items-center gap-2 caption-5 text-muted" title="RepoLens asks GitHub for failed runs, so no webhook is needed. Only runs that fail after you turn this on are investigated."><input type="checkbox" disabled={!ciKnown || busy} aria-label={`Check GitHub for failures of ${row.name}`} checked={!!r.watch_ci} onChange={(e) => save.mutate({ watch_ci: e.target.checked })} />Check GitHub for failures</label>}
       {save.error ? <div className="w-full"><ErrorNote error={save.error} /></div> : null}
     </li>
   );

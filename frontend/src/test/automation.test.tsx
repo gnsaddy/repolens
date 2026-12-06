@@ -102,18 +102,49 @@ describe("two switches, one for each thing the agent does", () => {
     expect(screen.queryByLabelText("Investigate CI failures")).toBeNull();
   });
 
-  it("saves a pull request rule with its event, limit and branch choice", async () => {
+  it("saves a switch the moment it is ticked, with no Save button", async () => {
     const puts = open();
     const pr = await screen.findByLabelText("Review pull requests");
+    expect(within(pr).queryByRole("button", { name: /^Save/ })).toBeNull();
     await userEvent.click(within(pr).getByLabelText("Review pull requests of Every repository"));
-    const limit = within(pr).getByLabelText("Daily limit for Every repository (pr_review)");
-    await userEvent.clear(limit);
-    await userEvent.type(limit, "8");
-    await userEvent.click(within(pr).getByLabelText("Every branch of Every repository (pr_review)"));
-    await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].url).toMatch(/\/automations\/rules\/all$/);
-    expect(puts[0].body).toEqual({ event: "pr_review", enabled: true, daily_limit: 8, all_branches: true, re_review: false, on_merge: false, watch_ci: false });
+    expect(puts[0].body).toEqual({ event: "pr_review", enabled: true, daily_limit: 5, all_branches: false, re_review: false, on_merge: false, watch_ci: false });
+    expect(await screen.findByText("Every repository: on")).toBeInTheDocument();
+    await waitFor(() => expect(within(pr).getByLabelText("Every branch of Every repository (pr_review)")).toBeEnabled());
+    await userEvent.click(within(pr).getByLabelText("Every branch of Every repository (pr_review)"));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1].body).toMatchObject({ event: "pr_review", all_branches: true });
+  });
+
+  it("puts a switch back when saving fails, and says why", async () => {
+    page(PULLS, (u, init) => {
+      if (init?.method === "PUT") return json({ detail: "Not allowed" }, 403);
+      return u.endsWith("/automations") ? json(overview) : undefined;
+    });
+    const pr = await screen.findByLabelText("Review pull requests");
+    const box = within(pr).getByLabelText("Review pull requests of shop");
+    await userEvent.click(box);
+    expect(await within(pr).findByText(/Not allowed/)).toBeInTheDocument();
+    expect(box).not.toBeChecked();
+    expect(box).toBeEnabled();
+  });
+
+  it("saves the daily limit with its own Save limit button, or with Enter", async () => {
+    const puts = open();
+    const pr = await screen.findByLabelText("Review pull requests");
+    const limit = within(pr).getByLabelText("Daily limit for Every repository (pr_review)");
+    expect(within(pr).queryByRole("button", { name: "Save limit" })).toBeNull();
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "8");
+    await userEvent.click(within(pr).getByRole("button", { name: "Save limit" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].body).toEqual({ event: "pr_review", enabled: false, daily_limit: 8, all_branches: false, re_review: false, on_merge: false, watch_ci: false });
+    expect(await screen.findByText("Every repository: limit 8 a day")).toBeInTheDocument();
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "9{Enter}");
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1].body).toMatchObject({ daily_limit: 9 });
   });
 
   it("will not save a limit outside 1 to 50", async () => {
@@ -122,7 +153,7 @@ describe("two switches, one for each thing the agent does", () => {
     const limit = within(ci).getByLabelText("Daily limit for Every repository (ci_failure)");
     await userEvent.clear(limit);
     await userEvent.type(limit, "0");
-    expect(within(ci).getAllByRole("button", { name: "Save" })[0]).toBeDisabled();
+    expect(within(ci).getByRole("button", { name: "Save limit" })).toBeDisabled();
     expect(puts).toHaveLength(0);
   });
 });
@@ -171,7 +202,6 @@ describe("try again, run anyway, review again", () => {
     const puts = open();
     const pr = await screen.findByLabelText("Review pull requests");
     await userEvent.click(within(pr).getByLabelText("Review again after new commits of Every repository"));
-    await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].body).toEqual({ event: "pr_review", enabled: false, daily_limit: 5, all_branches: false, re_review: true, on_merge: false, watch_ci: false });
   });
@@ -188,7 +218,6 @@ describe("checking GitHub for failed CI runs without a webhook", () => {
     const ci = await screen.findByLabelText("Investigate CI failures");
     expect(within(ci).queryByLabelText(/Review merged pull requests|Review again after new commits/)).toBeNull();
     await userEvent.click(within(ci).getByLabelText("Check GitHub for failures of Every repository"));
-    await userEvent.click(within(ci).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].body).toMatchObject({ event: "ci_failure", watch_ci: true, on_merge: false });
   });
@@ -219,7 +248,6 @@ describe("review when a pull request is merged", () => {
     expect(pr).toHaveTextContent("reviewing merged ones needs none");
     expect(within(pr).queryByLabelText(/Check GitHub for failures/)).toBeNull();
     await userEvent.click(within(pr).getByLabelText("Review merged pull requests of Every repository"));
-    await userEvent.click(within(pr).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].body).toEqual({ event: "pr_review", enabled: false, daily_limit: 5, all_branches: false, re_review: false, on_merge: true, watch_ci: false });
   });

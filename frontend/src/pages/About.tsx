@@ -10,6 +10,10 @@ const DO: [string, string][] = [
   ["Change risk and pull request reviews", "How risky a commit or pull request is, who knows the code, which tests cover it, and a GitHub Action that comments it on every pull request."],
   ["Your editor", "A server for the Model Context Protocol, so editors such as Claude Code and Cursor can search, ask and walk the graph with your own access."],
   ["Suggested fixes", "A drafted change for a confirmed cause that a person approves before it becomes a draft pull request. It is never merged for you."],
+  ["Build a feature", "Say what you want built and get a plan, a code change, tests and pull request text, with checks that read the change for errors. It is text only: nothing is applied, pushed or run."],
+  ["Agent personas", "Specialists, such as a security auditor, test engineer, architect and developer, read your code and report findings with the quoted line, or write a threat model, test plan or design overview."],
+  ["An agent that watches", "Turned on by an admin, it reviews new and merged pull requests and investigates failed CI runs. Results wait in an inbox, and a comment is posted only when a person approves it. It can be paused and held to a daily token budget."],
+  ["Systems and quality checks", "Group repositories into a system to see how they depend on each other, and save important questions as checks that run again after the code changes."],
 ];
 
 export default function About() {
