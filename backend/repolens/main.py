@@ -182,6 +182,26 @@ async def _auto_reindexer(hours: float) -> None:
         await asyncio.sleep(hours * 3600)
 
 
+async def _merge_watcher(seconds: float) -> None:
+    """Ask GitHub for newly merged pull requests, for the pull request rules that review merges."""
+    from .db import session_factory
+    from .services import merge_watch
+
+    def run() -> None:
+        with session_factory()() as db:
+            merge_watch.check(db)
+
+    await asyncio.sleep(20)  # let the app finish starting
+    while True:
+        try:
+            await asyncio.to_thread(run)
+            job_ok("merge-check")
+        except Exception as e:
+            logging.getLogger("repolens.automations").exception("the merge check failed")
+            job_failed("merge-check", e)
+        await asyncio.sleep(seconds)
+
+
 async def _investigation_reaper(seconds: float = 60.0) -> None:
     """Fail investigations left 'running' by a restart or a hung call, so they never spin forever."""
     from .db import session_factory
@@ -224,17 +244,23 @@ async def lifespan(app: FastAPI):
     register_job("system-sampler", sysmetrics.INTERVAL)
     register_job("retention", 24 * 3600, 600)
     register_job("agent-watch", 24 * 3600, 900)
-    tasks = [
-        asyncio.create_task(_source_scheduler()),
-        asyncio.create_task(_investigation_reaper()),
-        asyncio.create_task(_system_sampler()),
-        asyncio.create_task(_retention_sweeper()),  # was written but never started, so the daily clean-up never ran
-        asyncio.create_task(_agent_watcher()),
-    ]
+    tasks: list[asyncio.Task[None]] = []
+    if s.background_loops:
+        tasks = [
+            asyncio.create_task(_source_scheduler()),
+            asyncio.create_task(_investigation_reaper()),
+            asyncio.create_task(_system_sampler()),
+            asyncio.create_task(_retention_sweeper()),  # was written but never started, so the daily clean-up never ran
+            asyncio.create_task(_agent_watcher()),
+        ]
     if s.auto_reindex_hours > 0 and not s.run_jobs_inline:
         register_job("daily-reindex", s.auto_reindex_hours * 3600, 900)
         tasks.append(asyncio.create_task(_auto_reindexer(s.auto_reindex_hours)))
-    if s.checkout_ttl_days > 0:
+    if s.merge_check_seconds > 0 and not s.run_jobs_inline:
+        every = max(s.merge_check_seconds, 30.0)
+        register_job("merge-check", every, 20)
+        tasks.append(asyncio.create_task(_merge_watcher(every)))
+    if s.checkout_ttl_days > 0 and s.background_loops:
         register_job("checkout-cleanup", 6 * 3600, 600)
         tasks.append(asyncio.create_task(_checkout_janitor()))
     yield

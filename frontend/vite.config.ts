@@ -18,6 +18,7 @@ export default defineConfig({
     environment: "happy-dom",
     setupFiles: ["./src/test/setup.ts"],
     globals: true,
+    testTimeout: 15000,  // the sign in page renders the whole landing page, so a busy machine passes 5 s without anything being wrong
     exclude: ["e2e/**", "node_modules/**", "dist/**"],  // browser tests run with `npm run e2e`
   },
 });

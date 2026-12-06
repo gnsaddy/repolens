@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "@/lib/auth";
@@ -18,7 +19,7 @@ describe("sign in page", () => {
     const about = await screen.findByLabelText("About RepoLens AI");
     expect(within(about).getByRole("heading", { name: "A living wiki for your code and docs." })).toBeInTheDocument();
     const can = within(about).getByLabelText("What you can do");
-    for (const t of ["Ask your docs and code", "Catch stale pages", "See how it connects", "Find the root cause"]) expect(can).toHaveTextContent(t);
+    for (const t of ["Ask your docs and code", "Catch stale pages", "See how it connects", "Find the root cause", "Draft a feature", "Let an agent watch"]) expect(can).toHaveTextContent(t);
     const trust = within(about).getByLabelText("Why you can trust it");
     expect(trust).toHaveTextContent("Your data stays on your server");
     expect(trust).toHaveTextContent("People decide, not the AI");
@@ -61,10 +62,52 @@ describe("sign in page", () => {
     for (const t of ["You ask", "It searches", "It checks the sources", "You get an answer you can verify"]) expect(ask).toHaveTextContent(t);
     expect(ask).toHaveTextContent("Illustration of the answer format");
     const intel = screen.getByLabelText("Repo intelligence");
-    for (const t of ["Knowledge graph", "Blast radius", "Change risk", "Who to ask", "Stale docs", "Root cause"]) expect(intel).toHaveTextContent(t);
+    for (const t of ["Knowledge graph", "Blast radius", "Change risk", "Who to ask", "Stale docs", "Root cause", "Systems of repositories", "Quality checks", "Specialist reviews"]) expect(intel).toHaveTextContent(t);
     expect(intel).toHaveTextContent("(illustration)"); // the sample bars and graph say they are not real data
     expect(screen.getByLabelText("How you benefit")).toHaveTextContent("You stay in control");
     expect(screen.getByLabelText("Best practices").querySelectorAll("li").length).toBe(6);
+  });
+
+  it("shows what each job looks like in a drawn window, switched by tabs, and says it is an illustration", async () => {
+    show();
+    const tour = await screen.findByLabelText("See it in action");
+    const tabs = within(tour).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual([expect.stringContaining("Ask"), expect.stringContaining("Investigate"), expect.stringContaining("Build a feature"), expect.stringContaining("Agent")]);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(within(tour).getByRole("tabpanel")).toHaveTextContent("Where is the discount applied to an order total?");
+    await userEvent.click(tabs[1]);
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(within(tour).getByRole("tabpanel")).toHaveTextContent("likelihood");
+    await userEvent.click(tabs[2]);
+    expect(within(tour).getByRole("tabpanel")).toHaveTextContent("It has not been run");
+    await userEvent.click(tabs[3]);
+    expect(within(tour).getByRole("tabpanel")).toHaveTextContent("You press Post");
+    expect(tour).toHaveTextContent("Illustration with invented names and numbers");
+    tabs[3].focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true"); // the arrow keys move through the tabs and wrap round
+  });
+
+  it("shows real screens of the app, one tab each, cropped to the screen and labelled as using invented repositories", async () => {
+    show();
+    const screens = await screen.findByLabelText("Real screens");
+    const tabs = within(screens).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual(["Ask", "Investigation", "Graph", "Change Risk", "Agent personas"]);
+    const img = within(screens).getByRole("img");
+    expect(img).toHaveAttribute("src", "/screens/ask.png");
+    expect(img.getAttribute("alt")).toMatch(/Ask chat/);
+    expect(screens).toHaveTextContent("A real screen from the app, using invented repositories");
+    await userEvent.click(tabs[1]);
+    expect(within(screens).getByRole("img")).toHaveAttribute("src", "/screens/investigation.png");
+    expect(within(screens).getByRole("tabpanel")).toHaveTextContent("unconfirmed until a person confirms it");
+    await userEvent.click(tabs[4]);
+    expect(within(screens).getByRole("img")).toHaveAttribute("src", "/screens/personas.png");
+  });
+
+  it("draws where RepoLens fits: sources in, one index, results out", async () => {
+    show();
+    const fit = await screen.findByLabelText("Where RepoLens fits");
+    for (const t of ["Repositories", "Documents", "Tickets", "One index on your server", "Answers", "Graph", "Investigations", "Agent"]) expect(fit).toHaveTextContent(t);
   });
 
   it("shows the tagline in full when the visitor asks for less motion", async () => {

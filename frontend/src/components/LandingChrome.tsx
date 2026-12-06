@@ -90,7 +90,7 @@ export function Footer() {
             <Link to="/security#status" className="mt-4 inline-flex flex-col rounded-lg border border-l-line bg-l-card px-3 py-2 transition-colors duration-300 ease-land hover:bg-l-bg">
               <span className="caption-4 text-l-text">Independent security audit</span><span className="caption-5 text-l-muted">Not yet. See where each control stands.</span></Link>
           </div>
-          <Column title="Product" links={[["/about", "About"], ["/faq", "FAQ"], [`${REPO_URL}/blob/main/docs/features.md`, "What it does"], [`${REPO_URL}/blob/main/changelog/README.md`, "Changelog"]]} />
+          <Column title="Product" links={[["/install", "Install"], ["/about", "About"], ["/faq", "FAQ"], [`${REPO_URL}/blob/main/docs/features.md`, "What it does"], [`${REPO_URL}/blob/main/changelog/README.md`, "Changelog"]]} />
           <Column title="Trust" links={[["/security", "Security"], ["/security#status", "Where each control stands"], ["/security#report", "Report a vulnerability"], ["/security#official", "Official channels"]]} />
           <Column title="Developers" links={[[REPO_URL, "Source code"], [`${REPO_URL}/blob/main/docs/quickstart.md`, "Quickstart"], [`${REPO_URL}/blob/main/CONTRIBUTING.md`, "Contribute"], [`${REPO_URL}/blob/main/docs/github-action.md`, "GitHub Action"]]} />
           <Column title="Community" links={[[`${ISSUES_URL}/new/choose`, "Report a bug or request a feature"], [SECURITY_MD_URL, "SECURITY.md"], [`${REPO_URL}/blob/main/CODE_OF_CONDUCT.md`, "Code of conduct"], [`${REPO_URL}/blob/main/LICENSE`, "Apache License 2.0"]]} />

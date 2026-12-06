@@ -11,6 +11,7 @@ from tests.demo_repo import build_demo_repo
 def settings(monkeypatch, tmp_path):
     monkeypatch.setenv("REPOLENS_ENV", "dev")
     monkeypatch.setenv("REPOLENS_RUN_JOBS_INLINE", "true")
+    monkeypatch.setenv("REPOLENS_BACKGROUND_LOOPS", "false")  # a loop can roll back a slow test's transaction
     monkeypatch.setenv("REPOLENS_RATE_LIMIT_ENABLED", "false")  # tests that exercise limits turn it back on
     monkeypatch.setenv("REPOLENS_AUTO_QUALITY_CHECKS", "false")  # tests of the automatic run turn it back on
     monkeypatch.setenv("REPOLENS_AUTO_LINK_REFRESH", "false")  # tests of the automatic refresh turn it back on

@@ -9,6 +9,7 @@ const FLOWS: [string, string, string][] = [
   ["An embedding or reranking service", "Text to be turned into vectors or rescored", "Only if you set one up. The built in embedder runs on your server."],
   ["GitHub, Bitbucket, Jira, Confluence, Slack, Notion, Google Docs, SharePoint", "Requests, using the token you saved, to read your own content", "Only for sources you connect."],
   ["A draft pull request on GitHub", "The change a person approved", "Only after approval. A public repository gets an extra warning and a second confirmation."],
+  ["A comment on a GitHub pull request", "A review or answer drafted by the agent, which a person approved", "Only after a person presses Post in the Agent inbox. The agent never posts by itself."],
   ["A Jira ticket or Confluence page", "A report or page a person approved", "Only after approval, and only if publishing is switched on for that connection."],
   ["Your RepoLens server, from the GitHub Action", "File names and line counts of a pull request", "Only if you add the workflow. On a public repository the comment is cut to the minimum."],
   ["A tracing service", "Request traces", "Only if an administrator sets an endpoint."],

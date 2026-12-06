@@ -2,7 +2,7 @@
 
 # RepoLens AI
 
-**Version v0.2.5.** Usable and tested, but early: expect rough edges and changes between releases. Releases are listed in the [changelog](changelog/README.md). The running version is shown in the app's sidebar and on the sign-in page, and returned by `/healthz`.
+**Version v0.2.6.** Usable and tested, but early: expect rough edges and changes between releases. Releases are listed in the [changelog](changelog/README.md). The running version is shown in the app's sidebar and on the sign-in page, and returned by `/healthz`.
 
 **Ask your code and documents, find the root cause of a bug, and keep the docs honest.** Point RepoLens at your repositories and documents (README files, Confluence, Jira, Slack, Notion, Google Docs or SharePoint). Answers cite their sources, an investigation ranks likely causes with the code and commits behind each, and wiki pages are flagged when the code they describe changes. It runs on your own machine and needs no language model; connect your own to get better wording, drafts and reviews.
 
@@ -93,6 +93,7 @@ The **Agent** starts work by itself when something happens, so nobody has to pas
 flowchart LR
   F[A CI run fails]:::s --> W
   P[A pull request opens]:::s --> W
+  M[A pull request is merged]:::s --> W
   C[A /repolens command]:::s --> W
   D[A wiki page goes stale]:::s --> W
   W[Agent<br/>checks the rule, limits and budget] --> R[Investigates, reviews<br/>or drafts]
@@ -105,8 +106,9 @@ flowchart LR
 
 | When | What the agent does | Needs a model? |
 |---|---|---|
-| A GitHub Actions run fails | Reads up to three failed job logs, masks secrets and starts up to three investigations | No. Without one the report is evidence only |
+| A GitHub Actions run fails | Reads up to three failed job logs, masks secrets and starts up to three investigations. With **Check GitHub for failures** on, **no webhook or public address is needed** | No. Without one the report is evidence only |
 | A pull request is opened, reopened or taken out of draft | The Developer and the Security auditor review up to ten changed files and leave a draft comment, which says what was not reviewed | Yes |
+| A pull request is merged, with **Review when merged** on | The same review. RepoLens asks GitHub about every minute, so **no webhook or public address is needed** | Yes |
 | An owner, member or collaborator writes `/repolens review` or `/repolens ask <question>` | Reviews the pull request, or answers from the repository's index, as a draft comment | Yes |
 | A wiki page describes code that changed | Drafts an update for the page | No. Without one the draft comes from a template |
 | Once a day | Lists pages that have been stale for more than two weeks (at most once a week per repository) | No |
@@ -118,9 +120,11 @@ flowchart LR
 * **A record of every run:** why it started, what it read and what it did. Starts are written to the audit log.
 * **It has no access of its own:** it runs with the access of the admin who saved the rule, and stops if that person is no longer an admin.
 
-**To set it up:** connect GitHub, set `REPOLENS_GITHUB_WEBHOOK_SECRET`, and point a repository webhook at `<your URL>/api/webhooks/github` with the **Workflow runs**, **Pull requests** and **Issue comments** events (the stale page jobs need no webhook). GitHub must be able to reach that address. **So far it has not been tested with GitHub delivering to a public address.** Details are in [features](docs/features.md#automations-investigate-a-failed-ci-run-by-itself).
+**To work without a webhook:** connect GitHub, then tick **Review when merged** on the pull request rule, **Check GitHub for failures** on the CI rule, or both. Only what is merged or fails from then on is taken up. This is tested against a fake GitHub, not yet watched on a real merge.
 
-![The Agent page: the five things that start it, the steps of each, and the Inbox where drafts wait](docs/images/agent.png)
+**For everything that starts from a GitHub message:** connect GitHub, set `REPOLENS_GITHUB_WEBHOOK_SECRET`, and point a repository webhook at `<your URL>/api/webhooks/github` with the **Workflow runs**, **Pull requests** and **Issue comments** events (the stale page jobs need no webhook). GitHub must be able to reach that address. **So far it has not been tested with GitHub delivering to a public address.** Details are in [features](docs/features.md#automations-investigate-a-failed-ci-run-by-itself).
+
+![The Agent page: a tab for each thing it does, with How it works and Recent runs behind buttons, and the Inbox where drafts wait](docs/images/agent.png)
 
 ## Agent personas
 
@@ -139,13 +143,17 @@ A persona is a specialist you ask yourself: pick one, a repository and what to l
 * **Nothing is run.** A finding is a lead to check, not proof, and no findings does not mean there is nothing to find.
 * **A review is private** to the person who asked for it until they share it, and it shows the tokens and estimated cost.
 
-![Agent personas: choosing a specialist, with what each one reads for](docs/images/personas.png)
+![Agent personas: pick one of six specialists, read what it looks for, and ask one question](docs/images/personas.png)
 
 ## DeepMind Wiki
 
 ![DeepMind Wiki: an architecture page with a summary, its sections, the pages that link to it and a warning about a broken link](docs/images/wiki.png)
 
 Open **DeepMind Wiki** in the sidebar to add READMEs, text files, web URLs, Confluence, Jira, Slack, Notion, Google Docs or SharePoint (Sources tab, optionally re-synced on a schedule), then browse, ask, explore concepts, check documentation health, review drift alerts and approve suggested edits. See [docs/features.md](docs/features.md#deepmind-wiki). To try Confluence without an instance: `python -m repolens.devtools.fake_confluence --port 8099 --token demo-token --email demo@example.com` (loopback URLs are accepted only when `REPOLENS_ENV=dev`).
+
+## User guide
+
+One page for each feature, with how to use it and what it does not do: **[docs/guide](docs/guide/README.md)**.
 
 ## Quick start
 
@@ -156,11 +164,11 @@ curl -O https://raw.githubusercontent.com/gnsaddy/repolens/main/docker-compose.r
 docker compose -f docker-compose.release.yml up -d      # web http://localhost:8080 , API docs http://localhost:8000/docs
 ```
 
-Open http://localhost:8080 and create a workspace (the first user is the admin). It runs in development mode with nothing to configure; for anything shared, set `REPOLENS_ENV=prod` and the secrets from `.env.example` first. `REPOLENS_VERSION=0.2.5` in the environment picks another release.
+Open http://localhost:8080 and create a workspace (the first user is the admin). It runs in development mode with nothing to configure; for anything shared, set `REPOLENS_ENV=prod` and the secrets from `.env.example` first. `REPOLENS_VERSION=0.2.6` in the environment picks another release.
 
 From a clone, without Docker (Python 3.11+ and Node 20+): `./run-local.sh` installs what it needs, starts the API and the web UI on SQLite at http://127.0.0.1:5173, and `./run-local.sh stop` ends it. To build the images yourself: `cp .env.example .env && docker compose up --build`.
 
-Create a workspace on the login page (first user is admin). Add a language-model key under **Settings** (or via `REPOLENS_LLM_*`), upload docs under **Knowledge → Documents**, and **Connect with GitHub** under Settings (device-flow sign-in; register an OAuth App with Device Flow enabled and paste its Client ID) to sync pull requests or use **GitHub Models** as the LLM. Anthropic uses an API key; Claude-subscription and Copilot sign-in are not offered by those vendors for third-party apps. Mount git repos under `./data/local-repos` (mounted at
+Create a workspace on the login page (first user is admin). Add a language-model key under **Settings** (or via `REPOLENS_LLM_*`), upload docs under **Knowledge → Documents**, and **Connect with GitHub** under Settings (device-flow sign-in; register an OAuth App with Device Flow enabled and paste its Client ID) to sync pull requests. Anthropic uses an API key; Claude-subscription and Copilot sign-in are not offered by those vendors for third-party apps. Mount git repos under `./data/local-repos` (mounted at
 `/mnt/repos`) or add an https/ssh Git URL. Out of the box `LLM_PROVIDER=heuristic` and `EMBEDDING_PROVIDER=hash` call no AI service:
 retrieval, git-history correlation and ranking work without any model (GitHub, Jira and the like still need the network when you connect them); set `anthropic`/`openai` for LLM
 narrative synthesis (and `REPOLENS_PRICING_JSON` for cost estimates).
@@ -178,8 +186,10 @@ Tests: `pytest` (SQLite) and `REPOLENS_TEST_DATABASE_URL=postgresql+psycopg://..
 
 ## Deploy
 
-* Kubernetes: `deploy/k8s` (kustomize). Create the secret from `secret.example.yaml` first, set the image owner/host,
-  then `kubectl apply -k deploy/k8s`. Uses default-deny NetworkPolicies, non-root pods, read-only root FS.
+* Kubernetes: `deploy/k8s` (kustomize). Create the secret from `secret.example.yaml` first (make `REPOLENS_SECRET_KEY`
+  as shown in `.env.example`) and set your host name, then `kubectl apply -k deploy/k8s`. It uses the published images
+  at the version in `deploy/k8s/kustomization.yaml`; a new version's images exist only after it is merged, CI passes on
+  `main` and CD publishes them. A fork changes the image owner there. Not yet tried on a real cluster for this version. Uses default-deny NetworkPolicies, non-root pods, read-only root FS.
   The API waits for PostgreSQL before it migrates and starts (init container), the database has a patient startup probe for slow
   disks, and git clones over SSH (port 22) are allowed in addition to HTTPS. To try it on a local cluster (MicroK8s, kind), push
   the two images to a registry the cluster can reach, point `images:` in an overlay at them, create the secret, and apply; the
@@ -187,14 +197,14 @@ Tests: `pytest` (SQLite) and `REPOLENS_TEST_DATABASE_URL=postgresql+psycopg://..
 * HTTPS and GitOps: `docs/operations.md` explains how to attach a certificate (your own, or automatic with cert-manager or Caddy) and how to deploy with Argo CD (`deploy/argocd`, `deploy/overlays`).
 * Backups: a nightly `CronJob` dumps PostgreSQL to its own volume; `docs/operations.md` has the restore steps, the secrets you must keep, and `make backup` / `make restore` for Compose.
 * CI (`.github/workflows/ci.yml`): lint, mypy, tests on SQLite and pgvector, migrations, frontend lint/type/test/build,
-  image builds, Trivy scan. CD (`cd.yml`): after CI passes on `main` (and for a `v*.*.*` tag or manual run on a commit that passed CI), pushes images to GHCR tagged with the app version (and tags the commit `v<version>` the first time, never moving an existing tag) (`0.2.5` until the number changes) (free for public images; see `docs/operations.md`) and, only if the repository variable `DEPLOY_MODE=kubectl` is set, rolls out to a cluster (approval via the
+  image builds, Trivy scan. CD (`cd.yml`): after CI passes on `main` (and for a `v*.*.*` tag or manual run on a commit that passed CI), pushes images to GHCR tagged with the app version (and tags the commit `v<version>` the first time, never moving an existing tag) (`0.2.6` until the number changes) (free for public images; see `docs/operations.md`) and, only if the repository variable `DEPLOY_MODE=kubectl` is set, rolls out to a cluster (approval via the
   `production` environment; needs the `KUBECONFIG_B64` secret).
 
 ## License
 Apache License 2.0, copyright 2026 Aditya Raj (gnsaddy). See [`LICENSE`](LICENSE).
 
 ## Security and About
-The running app has public **Security** (`/security`, including where each control stands), **FAQ** (`/faq`) and **About** (`/about`) pages, linked from the sign-in screen: what can leave the server, how access and the AI are kept in check, honest limits, and how to report a problem privately. The written policy is [`SECURITY.md`](SECURITY.md).
+The running app has public **Security** (`/security`, including where each control stands), **FAQ** (`/faq`), **About** (`/about`) and **Install** (`/install`, the steps to run it, since there is no hosted version) pages, linked from the sign-in screen: what can leave the server, how access and the AI are kept in check, honest limits, and how to report a problem privately. The written policy is [`SECURITY.md`](SECURITY.md).
 
 ## Contributing
 Contributions are welcome: bug fixes, features, docs, tests and evals. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md) (setup, a map of the code, the checks to run, and a first-contribution path) and the [Code of Conduct](CODE_OF_CONDUCT.md). To report a bug or ask for a feature, use **Report a bug / request a feature** at the bottom of the app's sidebar, or [open an issue](https://github.com/gnsaddy/repolens/issues/new/choose). Security problems go through [`SECURITY.md`](SECURITY.md), not public issues.

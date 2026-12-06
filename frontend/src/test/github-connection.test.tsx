@@ -35,26 +35,29 @@ function show(data: AgentWebhook) {
 }
 
 describe("GitHub connection", () => {
-  it("says what to set on GitHub and that it is waiting for the first delivery", async () => {
+  it("says it is waiting, and keeps the setup steps behind a button", async () => {
     show(waiting);
     const card = await screen.findByLabelText("GitHub connection");
     expect(await within(card).findByText("Waiting for the first delivery from GitHub")).toBeInTheDocument();
-    expect(card).toHaveTextContent("/api/webhooks/github");
-    expect(card).toHaveTextContent("application/json");
-    expect(card).toHaveTextContent("REPOLENS_GITHUB_WEBHOOK_SECRET");
-    expect(card).toHaveTextContent("Pull requests, Workflow runs");
     expect(card).toHaveTextContent("Nothing has arrived yet");
     expect(card).toHaveTextContent("which GitHub cannot reach"); // the test page is on localhost
+    expect(card).toHaveTextContent("Reviewing merged pull requests and checking for failed CI runs need none");
+    expect(card).not.toHaveTextContent("REPOLENS_GITHUB_WEBHOOK_SECRET");
+    await userEvent.click(within(card).getByRole("button", { name: "Webhook setup steps" }));
+    const steps = await screen.findByRole("dialog");
+    for (const text of ["/api/webhooks/github", "application/json", "REPOLENS_GITHUB_WEBHOOK_SECRET", "Pull requests, Workflow runs", "cannot tell it from GitHub's"]) expect(steps).toHaveTextContent(text);
   });
 
-  it("shows what GitHub sent, with the reason a delivery was refused", async () => {
+  it("shows only the latest delivery", async () => {
     show(working);
     const card = await screen.findByLabelText("GitHub connection");
-    expect(await within(card).findByText(/GitHub reached RepoLens/)).toBeInTheDocument();
+    expect(await within(card).findByText(/Signed delivery received/)).toBeInTheDocument();
+    expect(card).not.toHaveTextContent("GitHub reached RepoLens"); // a signature does not say who sent it
     const list = within(card).getByRole("list", { name: "Deliveries" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     expect(list).toHaveTextContent("pull_request · opened");
     expect(list).toHaveTextContent("acme/shop");
-    expect(list).toHaveTextContent("secret on GitHub differs");
+    expect(card).not.toHaveTextContent("secret on GitHub differs");
   });
 
   it("turns red when the newest delivery was refused, even if an earlier one worked", async () => {
@@ -62,7 +65,8 @@ describe("GitHub connection", () => {
     show(refusedFirst);
     const card = await screen.findByLabelText("GitHub connection");
     expect(await within(card).findByText(/The latest delivery was refused/)).toBeInTheDocument();
-    expect(within(card).queryByText(/GitHub reached RepoLens/)).toBeNull();
+    expect(within(card).getByRole("list", { name: "Deliveries" })).toHaveTextContent("secret on GitHub differs"); // why
+    expect(within(card).queryByText(/Signed delivery received/)).toBeNull();
   });
 
   it("checks the receiver and says it is not from GitHub", async () => {

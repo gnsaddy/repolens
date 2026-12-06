@@ -1,16 +1,25 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CaretDown as ChevronDown, Copy, Lock, ShareNetwork as Share2, Sparkle as Sparkles, Trash as Trash2 } from "@phosphor-icons/react";
+import { ArrowClockwise, CaretDown as ChevronDown, CheckCircle, ClockCounterClockwise, Copy, Lock, PencilSimple, ShareNetwork as Share2, Sparkle as Sparkles, Trash as Trash2, WarningCircle } from "@phosphor-icons/react";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useConfirm, useToast } from "@/components/feedback";
+import Tabs from "@/components/Tabs";
+import TryAgain from "@/components/TryAgain";
 import { Badge, Button, Card, CardTitle, Empty, ErrorNote, Label, PageHeader, Spinner, Textarea } from "@/components/ui";
 import { api, type FeatureDraft, type FeatureDraftView, type Repo } from "@/lib/api";
 import { canWrite, useAuth } from "@/lib/auth";
-import { timeAgo } from "@/lib/utils";
+import { cn, timeAgo } from "@/lib/utils";
 import Markdown from "./wiki/Markdown";
 
 const LEVEL: Record<string, "red" | "amber" | "gray"> = { error: "red", warn: "amber", info: "gray" };
 const RELATED_MAX = 4;
 const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+const YOU_GET = [
+  ["A plan", "What will change, in plain words."],
+  ["Code and tests", "A diff you can copy into your own branch."],
+  ["Checks", "Problems found by reading it, and what depends on it."],
+  ["Pull request text", "A title and description, ready to paste."],
+] as const;
 
 /** Ask the model to draft a feature in one repository. The result is text to review: a spec, what depends on the files
  *  that change, a change that was read but not run, tests, a pull request text and the tokens it cost. */
@@ -23,6 +32,9 @@ export default function FeaturesPage() {
   const [repoId, setRepoId] = useState("");
   const [request, setRequest] = useState("");
   const [related, setRelated] = useState<string[]>([]);  // other repositories whose code is shown to the model, read only
+  const [sp, setSp] = useSearchParams();
+  const view = sp.get("tab") === "drafts" ? "drafts" : sp.get("tab") === "failed" ? "failed" : "new";
+  const go = (to: "new" | "drafts" | "failed") => setSp(to === "new" ? {} : { tab: to }, { replace: true });
   const [openId, setOpenId] = useState<string | null>(null);
   const [reusedId, setReusedId] = useState<string | null>(null);  // the page was opened by reusing this draft
   const repos = useQuery({ queryKey: ["repos"], queryFn: () => api<Repo[]>("/repositories") });
@@ -31,10 +43,23 @@ export default function FeaturesPage() {
   const repo = repoId || ready[0]?.id || "";
   const others = ready.filter((r) => r.id !== repo);
   const chosen = related.filter((id) => others.some((o) => o.id === id));
-  const one = useQuery({ queryKey: ["feature", openId], enabled: !!openId, queryFn: () => api<FeatureDraftView>(`/features/${openId}`), retry: false });
+  const drafts = list.data?.drafts ?? [];
+  const made = drafts.filter((x) => x.status !== "failed");
+  const failures = drafts.filter((x) => x.status === "failed");
+  const listed = view === "failed" ? failures : made;
+  const madeSince = (x: FeatureDraft) => made.some((m) => m.repo_id === x.repo_id && m.title === x.title && Date.parse(m.created_at) > Date.parse(x.created_at));
+  // with nothing chosen, show the newest one in the list
+  const reading = openId ?? (view === "new" ? null : (listed[0]?.id ?? null));
+  const one = useQuery({ queryKey: ["feature", reading], enabled: !!reading, queryFn: () => api<FeatureDraftView>(`/features/${reading}`), retry: false });
   const make = useMutation({
     mutationFn: (fresh: boolean) => api<FeatureDraftView>("/features", { method: "POST", json: { repo_id: repo, request, fresh, related_repo_ids: chosen } }),
-    onSuccess: (d) => { setOpenId(d.id); setReusedId(d.reused ? d.id : null); qc.invalidateQueries({ queryKey: ["features"] }); qc.setQueryData(["feature", d.id], d); toast(d.reused ? "Same as your earlier draft, no tokens used" : "Draft ready"); },
+    onSuccess: (d) => { setOpenId(d.id); go("drafts"); setReusedId(d.reused ? d.id : null); qc.invalidateQueries({ queryKey: ["features"] }); qc.setQueryData(["feature", d.id], d); toast(d.reused ? "Same as your earlier draft, no tokens used" : "Draft ready"); },
+    onError: () => qc.invalidateQueries({ queryKey: ["features"] }),
+  });
+  // the same words and settings as the failed draft, so nothing is typed twice
+  const retry = useMutation({
+    mutationFn: (x: FeatureDraftView) => api<FeatureDraftView>("/features", { method: "POST", json: { repo_id: x.repo_id, request: x.request, fresh: true, related_repo_ids: x.related.map((r) => r.id) } }),
+    onSuccess: (x) => { setOpenId(x.id); go("drafts"); setReusedId(null); qc.invalidateQueries({ queryKey: ["features"] }); qc.setQueryData(["feature", x.id], x); toast("Draft ready"); },
     onError: () => qc.invalidateQueries({ queryKey: ["features"] }),
   });
   const remove = useMutation({
@@ -48,72 +73,99 @@ export default function FeaturesPage() {
   const ask = async (x: FeatureDraft) => { if (await confirm({ title: "Delete this draft?", message: x.title || "Untitled", confirmLabel: "Delete", danger: true })) remove.mutate(x.id); };
   const d = one.data;
   return (
-    <div>
-      <PageHeader title="Build a feature" subtitle="The model drafts a feature as a change you review. It is text only: nothing is applied, branched or pushed, and nothing is run." />
-      <div className="grid gap-4 lg:grid-cols-5">
-        <div className="space-y-4 lg:col-span-2">
-          <Card aria-label="New draft">
-            <CardTitle>Describe the feature</CardTitle>
+    <div className="space-y-4">
+      <PageHeader title="Build a feature" subtitle="Say what you want. You get a plan, the code and its tests to review. Nothing in your repository changes." />
+      <Tabs label="Feature sections" value={view} onChange={(to) => { setOpenId(null); retry.reset(); go(to); }}
+        items={[{ key: "new", label: "New feature", icon: PencilSimple }, { key: "drafts", label: made.length ? `Drafts (${made.length})` : "Drafts", icon: ClockCounterClockwise },
+          ...(failures.length || view === "failed" ? [{ key: "failed" as const, label: failures.length ? `Failed (${failures.length})` : "Failed", icon: WarningCircle }] : [])]} />
+
+      {view === "new" ? (
+        <div className="mx-auto max-w-3xl space-y-4">
+          <Card aria-label="New draft" className="p-6">
             {!write ? <p className="body-6 text-muted">Members can draft features. You can read drafts others shared with the workspace.</p> : (
-              <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); make.mutate(false); }}>
+              <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); make.mutate(false); }}>
+                <label className="block">
+                  <span className="title-4">What do you want to build?</span>
+                  <span className="mt-1 block caption-5 text-muted">Say what should change. Names from your code help it find the right files.</span>
+                  <Textarea aria-label="What should it do?" className="mt-2" rows={5} maxLength={4000} value={request} onChange={(e) => setRequest(e.target.value)}
+                    placeholder="Add a percentage discount to the order total, with validation and tests." />
+                </label>
                 <Label>Repository
                   <select aria-label="Repository" value={repo} onChange={(e) => setRepoId(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-line bg-white px-2 body-6 text-ink">
                     {ready.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></Label>
+                {repos.data && !ready.length && <p className="caption-5 text-muted">No code repository is ready yet. Add one under Repositories and wait for it to be indexed.</p>}
                 {others.length > 0 && (
                   <fieldset className="space-y-1" aria-label="Other repositories">
-                    <legend className="body-5">Also show code from <span className="font-normal text-muted">(read only, optional)</span></legend>
-                    <details className="group rounded-lg border border-line bg-white body-6 text-ink">
+                    <legend className="body-5">Also read other repositories <span className="font-normal text-muted">(optional)</span></legend>
+                    <details className="rounded-lg border border-line bg-white body-6 text-ink">
                       <summary className="flex h-9 cursor-pointer list-none items-center justify-between gap-2 px-2" aria-label="Choose other repositories">
                         <span className="truncate">{chosen.length ? others.filter((o) => chosen.includes(o.id)).map((o) => o.name).join(", ") : "None"}</span>
                         <span className="flex shrink-0 items-center gap-1 caption-5 text-muted">{chosen.length ? `${chosen.length} of ${RELATED_MAX} max` : "choose"}<ChevronDown className="h-3.5 w-3.5" aria-hidden /></span>
                       </summary>
-                      <div className="max-h-48 space-y-1 overflow-auto border-t border-line p-2">
-                        {others.map((o) => (
-                          <label key={o.id} className="flex items-center gap-2">
-                            <input type="checkbox" checked={chosen.includes(o.id)} disabled={!chosen.includes(o.id) && chosen.length >= RELATED_MAX}
-                              onChange={(e) => setRelated(e.target.checked ? [...chosen, o.id] : chosen.filter((x) => x !== o.id))} />{o.name}
-                          </label>))}
+                      <div className="space-y-2 border-t border-line p-2">
+                        <p className="caption-5 text-muted">The model reads these and can never change them. The draft says what must change there. Each adds up to about 3k tokens. It is always told which repositories use the files it is likely to change.</p>
+                        <div className="max-h-48 space-y-1 overflow-auto">
+                          {others.map((o) => (
+                            <label key={o.id} className="flex items-center gap-2">
+                              <input type="checkbox" checked={chosen.includes(o.id)} disabled={!chosen.includes(o.id) && chosen.length >= RELATED_MAX}
+                                onChange={(e) => setRelated(e.target.checked ? [...chosen, o.id] : chosen.filter((x) => x !== o.id))} />{o.name}
+                            </label>))}
+                        </div>
                       </div>
                     </details>
-                    <p className="caption-5 text-muted">The model is always told which other repositories use the files it is likely to change. Ticking one also shows it a couple of that repository&apos;s files, which adds up to about 3k tokens each. It can read them but never change them; the draft says what must change there.</p>
                   </fieldset>)}
-                <Label>What should it do?
-                  <Textarea aria-label="What should it do?" rows={6} maxLength={4000} value={request} onChange={(e) => setRequest(e.target.value)}
-                    placeholder="Add a percentage discount to the order total, with validation and tests." /></Label>
-                <p className="caption-5 text-muted">Uses the language model once and spends tokens (usually 5 to 15 thousand). The model sees the code that matches your request, so describe it with the names used in the code. It works only from the indexed commit.</p>
                 <ErrorNote error={make.error} />
-                <Button type="submit" disabled={make.isPending || !repo || request.trim().length < 10}><Sparkles className="h-4 w-4" />{make.isPending ? "Drafting…" : "Draft the feature"}</Button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button type="submit" disabled={make.isPending || !repo || request.trim().length < 10}><Sparkles className="h-4 w-4" />{make.isPending ? "Drafting…" : "Draft the feature"}</Button>
+                  <span role={make.isPending ? "status" : undefined} className="caption-5 text-muted">{make.isPending ? "Reading the code and writing the draft. This can take a minute or more." : "One model call, usually 5 to 15 thousand tokens."}</span>
+                </div>
               </form>)}
           </Card>
-          <Card aria-label="Drafts">
-            <CardTitle>Drafts</CardTitle>
-            {list.isLoading ? <Spinner /> : !list.data?.drafts.length ? <p className="body-6 text-muted">No drafts yet.</p> : (
-              <ul className="divide-y divide-line body-6">{list.data.drafts.map((x) => (
+          <section aria-label="What you get">
+            <h2 className="mb-2 caption-4 text-muted">What you get back</h2>
+            <ol className="grid gap-2 sm:grid-cols-4">
+              {YOU_GET.map(([name, what], i) => (
+                <li key={name} className="rounded-xl border border-line bg-surface p-3">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-50 caption-4 text-brand">{i + 1}</span>
+                  <span className="mt-2 block body-5">{name}</span><span className="block caption-5 text-muted">{what}</span>
+                </li>))}
+            </ol>
+          </section>
+        </div>
+      ) : (
+        <div className="grid items-start gap-4 lg:grid-cols-4">
+          {list.isLoading ? <Spinner /> : !listed.length && !openId ? <div className="lg:col-span-4"><Empty>{view === "failed" ? "Nothing has failed." : "No drafts yet. Start one under New feature."}</Empty></div> : (<>
+            <Card aria-label={view === "failed" ? "Failed drafts" : "Drafts"}>
+              <ul className="divide-y divide-line body-6">{listed.map((x) => (
                 <li key={x.id} className="flex items-start gap-1">
-                  <button className={`min-w-0 flex-1 py-2 text-left hover:bg-slate-50 ${openId === x.id ? "font-medium" : ""}`} onClick={() => setOpenId(x.id)}>
-                    <div className="truncate">{x.title || "Untitled"}</div>
-                    <div className="flex flex-wrap items-center gap-2 caption-5 text-muted">{x.repo} · {x.mine ? "you" : x.author_name} · {timeAgo(x.created_at)} · {tokens(x.tokens.input_tokens + x.tokens.output_tokens)} tokens
-                      {x.status === "failed" ? <Badge tone="red">failed</Badge> : x.ok === false ? <Badge tone="amber">needs work</Badge> : <span>drafted</span>}
-                      {x.shared && <span className="inline-flex items-center gap-1"><Share2 className="h-3 w-3" />shared</span>}</div>
+                  <button type="button" className={cn("min-w-0 flex-1 py-2 text-left hover:text-brand", reading === x.id && "font-medium text-brand")} onClick={() => { setOpenId(x.id); retry.reset(); }}>
+                    <span className="block truncate">{x.title || "Untitled"}</span>
+                    <span className="block caption-5 text-muted">{x.repo} · {x.mine ? "you" : x.author_name} · {timeAgo(x.created_at)}</span>
+                    <span className="mt-1 flex flex-wrap items-center gap-2 caption-5 text-muted">
+                      {x.status === "failed" ? <Badge tone="red">failed</Badge> : x.ok === false ? <Badge tone="amber">needs work</Badge> : <Badge tone="gray">drafted</Badge>}
+                      {x.status === "failed" && madeSince(x) && <span>a later draft with this title was made</span>}
+                      {x.shared && <span className="inline-flex items-center gap-1"><Share2 className="h-3 w-3" aria-hidden />shared</span>}</span>
                   </button>
                   {(x.mine || user?.role === "admin") && <Button size="sm" variant="ghost" aria-label={`Delete ${x.title || "draft"}`} className="mt-2" onClick={() => ask(x)}><Trash2 className="h-4 w-4" /></Button>}
-                </li>))}</ul>)}
-          </Card>
-        </div>
-
-        <div className="space-y-4 lg:col-span-3">
-          {!openId ? <Empty>Describe a feature, or open a draft.</Empty> : one.isLoading ? <Spinner /> : !d ? <ErrorNote error={one.error} /> : <Draft d={d} reused={d.id === reusedId} write={write} admin={user?.role === "admin"} again={make.isPending ? undefined : () => make.mutate(true)}
-            onShare={(shared) => share.mutate({ id: d.id, shared })} onDelete={() => ask(d)} />}
-        </div>
-      </div>
+                </li>))}</ul>
+            </Card>
+            <div className="min-w-0 space-y-4 lg:col-span-3">
+              {!reading ? <Empty>Choose a draft to read it.</Empty> : one.isLoading ? <Spinner /> : !d ? <ErrorNote error={one.error} /> : <Draft key={d.id} d={d} reused={d.id === reusedId} write={write} admin={user?.role === "admin"} again={make.isPending ? undefined : () => make.mutate(true)}
+                onShare={(shared) => share.mutate({ id: d.id, shared })} onDelete={() => ask(d)} retry={write ? () => retry.mutate(d) : undefined} retrying={retry.isPending} retryError={retry.error} />}
+              <ErrorNote error={make.error} />
+            </div>
+          </>)}
+        </div>)}
     </div>
   );
 }
 
-function Draft({ d, reused, write, admin, again, onShare, onDelete }: { d: FeatureDraftView; reused: boolean; write: boolean; admin: boolean; again?: () => void; onShare: (shared: boolean) => void; onDelete: () => void }) {
+function Draft({ d, reused, write, admin, again, onShare, onDelete, retry, retrying, retryError }: { d: FeatureDraftView; reused: boolean; write: boolean; admin: boolean; again?: () => void; onShare: (shared: boolean) => void; onDelete: () => void; retry?: () => void; retrying: boolean; retryError: unknown }) {
   const toast = useToast();
   const copy = (text: string, what: string) => navigator.clipboard?.writeText(text).then(() => toast(`${what} copied`), () => toast("Could not copy"));
   const t = d.tokens;
+  const [part, setPart] = useState<"plan" | "change" | "checks" | "impact" | "pr">("plan");
+  const made = d.status === "drafted";
   return (
     <>
       <Card aria-label="Draft summary">
@@ -123,16 +175,38 @@ function Draft({ d, reused, write, admin, again, onShare, onDelete }: { d: Featu
         {reused && (
           <p role="status" className="mb-2 rounded-lg bg-blue-50 p-2 caption-5 text-blue-800">This is your earlier draft for the same request on the same code, so no tokens were used.
             {write && again && <Button size="sm" variant="outline" className="ml-2" onClick={again}>Draft again anyway</Button>}</p>)}
-        <div className="mb-2 flex flex-wrap items-center gap-2 caption-5 text-muted">
-          {d.status === "failed" ? <Badge tone="red">failed</Badge> : <span>{d.status}</span>}
-          <span className="inline-flex items-center gap-1">{d.shared ? <Share2 className="h-3 w-3" /> : <Lock className="h-3 w-3" />}{d.shared ? `shared by ${d.mine ? "you" : d.author_name}` : "private to you"}</span>
-          <span>{d.repo} · written against {d.base_sha.slice(0, 8)} · {d.model || "no model"}</span>
-          <span aria-label="Tokens used">{tokens(t.input_tokens)} in, {tokens(t.output_tokens)} out, {t.calls} call{t.calls === 1 ? "" : "s"}{t.cost ? `, about $${t.cost.toFixed(4)}` : ""}</span>
+        <div className="flex flex-wrap items-center gap-2 caption-5 text-muted">
+          {!made && <Badge tone="red">{d.status}</Badge>}
+          <span>{d.repo}</span>
+          <span className="inline-flex items-center gap-1">{d.shared ? <Share2 className="h-3 w-3" aria-hidden /> : <Lock className="h-3 w-3" aria-hidden />}{d.shared ? `shared by ${d.mine ? "you" : d.author_name}` : "private to you"}</span>
+          <details>
+            <summary className="cursor-pointer hover:text-ink">Details</summary>
+            <p className="mt-1">Written against {d.base_sha.slice(0, 8)} · {d.model || "no model"} · <span aria-label="Tokens used">{tokens(t.input_tokens)} in, {tokens(t.output_tokens)} out, {t.calls} call{t.calls === 1 ? "" : "s"}{t.cost ? `, about $${t.cost.toFixed(4)}` : ""}</span></p>
+          </details>
         </div>
-        {d.status === "failed" ? <p role="alert" className="rounded-lg bg-red-50 p-3 body-6 text-red-700">{d.error}</p> : <Markdown text={d.spec} onOpen={() => {}} />}
+        {!made ? (<>
+          <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 body-6 text-red-700">{d.error}</p>
+          <TryAgain request={d.request} error={retryError}>
+            {retry && (<div className="flex flex-wrap items-center gap-3">
+              <Button size="sm" disabled={retrying} onClick={retry}><ArrowClockwise className="h-4 w-4" aria-hidden />{retrying ? "Trying again…" : "Try again"}</Button>
+              <span className="caption-5 text-muted">Uses the model again and spends tokens.{d.related_hidden > 0 ? " Repositories you cannot access are left out." : ""}</span>
+            </div>)}
+          </TryAgain>
+        </>) : (
+          <div className={cn("mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg p-3 body-6", d.review.ok ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800")}>
+            {d.review.ok ? <CheckCircle className="h-5 w-5 shrink-0" aria-hidden /> : <WarningCircle className="h-5 w-5 shrink-0" aria-hidden />}
+            <span>{d.review.ok ? "No errors found by reading it. It has not been run." : `Needs work: the checks found ${d.review.errors} error${d.review.errors === 1 ? "" : "s"}.`}</span>
+            {!d.review.ok && <button type="button" className="underline" onClick={() => setPart("checks")}>See what is wrong</button>}
+          </div>)}
         <p className="mt-3 caption-5 text-muted">{d.note}</p>
       </Card>
-      {d.status === "drafted" && (<>
+      {made && (<>
+        <Tabs label="Draft sections" value={part} onChange={setPart} items={[
+          { key: "plan", label: "Plan" }, { key: "change", label: "Code change" },
+          { key: "checks", label: <>Checks{d.review.errors > 0 && <Badge tone="red">{d.review.errors}</Badge>}</> },
+          { key: "impact", label: "What it affects" }, { key: "pr", label: "Pull request text" }]} />
+        {part === "plan" && <Card aria-label="Plan"><Markdown text={d.spec} onOpen={() => {}} /></Card>}
+        {part === "impact" && (<>
         <Card aria-label="Context">
           <CardTitle>What the model knew about other repositories</CardTitle>
           {d.related.length > 0 && <p className="body-6">Code shown read only from: {d.related.map((r) => r.name).join(", ")}.</p>}
@@ -155,23 +229,42 @@ function Draft({ d, reused, write, admin, again, onShare, onDelete }: { d: Featu
                   <span className="block caption-5 text-muted">{i.examples.join("; ")}</span></span>
                   : <span className="text-muted">has no dependants in other repositories that RepoLens can see</span>}</li>))}</ul>)}
         </Card>
+        </>)}
+        {part === "checks" && (
         <Card aria-label="Review">
           <CardTitle right={<Badge tone={d.review.ok ? "green" : "red"}>{d.review.ok ? "no errors" : `${d.review.errors} error${d.review.errors === 1 ? "" : "s"}`}</Badge>}>Review (read, not run)</CardTitle>
           <ul className="space-y-2 body-6">{d.review.findings.map((f, i) => (
             <li key={i} className="flex items-start gap-2"><Badge tone={LEVEL[f.level] ?? "gray"}>{f.level}</Badge><span>{f.file && <code className="mr-1">{f.file}</code>}{f.message}</span></li>))}</ul>
           <p className="mt-2 caption-5 text-muted">{d.review.note}</p>
         </Card>
+        )}
+        {part === "change" && (
         <Card aria-label="Change">
           <CardTitle right={<Button size="sm" variant="outline" onClick={() => copy(d.diff, "Diff")}><Copy className="h-4 w-4" />Copy diff</Button>}>The change</CardTitle>
-          <pre className="max-h-[32rem] overflow-auto rounded-lg bg-slate-50 p-3 caption-5">{d.diff || "No change."}</pre>
+          <p className="mb-2 caption-5 text-muted">Next: copy it into a branch of your own, then run your tests.</p>
+          <Diff text={d.diff} />
           {d.new_files.length > 0 && <p className="mt-2 caption-5 text-muted">New files: {d.new_files.map((f) => `${f.path}${f.test ? " (test)" : ""}`).join(", ")}</p>}
         </Card>
+        )}
+        {part === "pr" && (
         <Card aria-label="Pull request text">
           <CardTitle right={<Button size="sm" variant="outline" onClick={() => copy(`${d.pr_title}\n\n${d.pr_body}`, "Pull request text")}><Copy className="h-4 w-4" />Copy</Button>}>Pull request text</CardTitle>
           <div className="font-medium">{d.pr_title}</div>
           <Markdown text={d.pr_body} onOpen={() => {}} />
         </Card>
+        )}
       </>)}
     </>
+  );
+}
+
+/** A diff with added and removed lines coloured. The text itself is unchanged. */
+function Diff({ text }: { text: string }) {
+  if (!text) return <pre className="rounded-lg bg-slate-50 p-3 caption-5">No change.</pre>;
+  const tone = (line: string) => (/^(\+\+\+|---|diff )/.test(line) ? "font-medium" : line.startsWith("+") ? "bg-emerald-50 text-emerald-800" : line.startsWith("-") ? "bg-red-50 text-red-800" : line.startsWith("@@") ? "text-brand" : "");
+  return (
+    <pre className="max-h-[32rem] overflow-auto rounded-lg bg-slate-50 p-3 caption-5">
+      {text.split("\n").map((line, i, all) => <span key={i} className={tone(line)}>{line}{i < all.length - 1 ? "\n" : ""}</span>)}
+    </pre>
   );
 }
