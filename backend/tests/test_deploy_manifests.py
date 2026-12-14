@@ -50,8 +50,10 @@ def test_argo_cd_application_follows_the_gitops_rules():
 def test_the_production_overlay_changes_images_and_host_without_touching_the_base():
     k = load(DEPLOY / "overlays" / "production" / "kustomization.yaml")[0]
     assert k["resources"] == ["../../k8s"]
-    assert {i["name"] for i in k["images"]} == {"ghcr.io/OWNER/repolens-api", "ghcr.io/OWNER/repolens-web"}
-    assert all(i["newName"].startswith("ghcr.io/") and i["newTag"] for i in k["images"])
+    from repolens import __version__
+
+    assert {i["name"] for i in k["images"]} == {"ghcr.io/gnsaddy/repolens-api", "ghcr.io/gnsaddy/repolens-web"}
+    assert all(i["newTag"] == __version__ for i in k["images"])  # the overlay says which release it runs
     patched = "\n".join(p["patch"] for p in k["patches"])
     assert (
         "/spec/rules/0/host" in patched and "REPOLENS_CORS_ORIGINS" in patched

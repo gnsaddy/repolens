@@ -101,7 +101,7 @@ jobs:
         working-directory: deploy/k8s
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          sed -i "s#ghcr.io/OWNER#ghcr.io/${OWNER}#g" kustomization.yaml api.yaml web.yaml
+          sed -i "s#ghcr.io/gnsaddy/#ghcr.io/${OWNER}/#g" kustomization.yaml api.yaml web.yaml
           kubectl apply -k .   # the Secret is managed out-of-band (see secret.example.yaml)
           kubectl -n repolens set image deploy/api api=ghcr.io/${OWNER}/repolens-api:${{ needs.publish.outputs.tag }}
           kubectl -n repolens set image deploy/web web=ghcr.io/${OWNER}/repolens-web:${{ needs.publish.outputs.tag }}

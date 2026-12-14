@@ -118,7 +118,7 @@ export default function Insights() {
 
 const JOB_NAME: Record<string, string> = {
   "daily-reindex": "Daily reindex", retention: "Old record cleanup", "source-sync": "Connected sources", "investigation-reaper": "Stuck investigations",
-  "system-sampler": "Server readings", "checkout-cleanup": "Unused clones",
+  "system-sampler": "Server readings", "checkout-cleanup": "Unused clones", "agent-watch": "Nightly watch", "merge-check": "GitHub checks",
 };
 
 /** Whether RepoLens is doing its own housekeeping: its background loops, its indexes and the saved-question checks. */

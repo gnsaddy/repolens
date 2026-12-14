@@ -9,8 +9,18 @@ import httpx
 
 from repolens.api import github as gh_api
 from repolens.config import get_settings
-from repolens.models import AgentDraft, AgentRun, AuditEvent, DocProposal, DriftAlert, Investigation, PersonaRun
+from repolens.models import (
+    AgentDraft,
+    AgentRun,
+    AuditEvent,
+    DocProposal,
+    DriftAlert,
+    Investigation,
+    LLMCallEvent,
+    PersonaRun,
+)
 from repolens.services import agent_controls, agent_triggers
+from repolens.services import automations as svc
 from tests.test_automations import (  # noqa: F401  (fixtures and helpers)
     CLONE,
     ci,
@@ -85,6 +95,54 @@ def test_the_agent_stops_when_its_daily_token_budget_is_used(client, auth, ci, s
     c = controls(client, auth, token_budget=0)  # no limit
     assert c["token_budget"] == 0
     assert len(ci["send_pr"](number=7, sha="c" * 16)["review"]) == 1
+
+
+def spend(session, org_id, workflow_id, tokens, hours_ago=0.0):
+    session.add(
+        LLMCallEvent(
+            org_id=org_id,
+            workflow_id=workflow_id,
+            provider="fake",
+            model_name="fake",
+            input_tokens=tokens,
+            created_at=datetime.now(UTC) - timedelta(hours=hours_ago),
+        )
+    )
+    session.commit()
+
+
+def test_a_retry_keeps_what_earlier_tries_used_and_counts_nothing_twice(client, auth, ci, session, model):
+    reviewed(client, auth, ci, session)
+    run = session.query(AgentRun).one()
+    org = run.org_id
+    before = agent_controls.tokens_used(session, org)
+    shown = runs(client, auth)[0]["tokens"]
+    assert before > 0 and shown == before
+    old_ids = agent_controls.workflow_ids(run)
+    for _ in range(2):  # twice: what is carried over must not be carried over again as a second copy
+        assert client.post(f"/api/automations/runs/{run.id}/retry", headers=auth).status_code == 200
+    session.expire_all()
+    run = session.query(AgentRun).one()
+    ids = agent_controls.workflow_ids(run)
+    assert set(old_ids) < set(ids) and len(ids) == len(set(ids))
+    after = agent_controls.tokens_used(session, org)
+    assert after == before * 3  # the first review and the two tries after it, each once
+    assert runs(client, auth)[0]["tokens"] == after
+
+
+def test_the_budget_counts_calls_of_the_last_day_even_for_an_older_run(client, auth, ci, session, model):
+    reviewed(client, auth, ci, session)
+    run = session.query(AgentRun).one()
+    org, own = run.org_id, agent_controls.workflow_ids(run)[0]
+    base = agent_controls.tokens_used(session, org)
+    run.created_at = datetime.now(UTC) - timedelta(days=9)  # made long ago, called just now
+    session.commit()
+    assert agent_controls.tokens_used(session, org) == base
+    spend(session, org, own, 500, hours_ago=25)  # more than a day ago: not today's
+    spend(session, org, "not-an-agent-run", 700)  # a person's own question is not the agent's
+    assert agent_controls.tokens_used(session, org) == base
+    spend(session, org, own, 40)
+    assert agent_controls.tokens_used(session, org) == base + 40
 
 
 def test_the_page_shows_what_each_run_used(client, auth, ci, session, model):
@@ -313,6 +371,38 @@ def test_a_run_that_never_finished_is_marked_failed_and_the_health_page_says_so(
     assert (
         h["agent"]["failed_24h"] == 1 and any("failed in the last day" in p for p in h["problems"]) and h["ok"] is False
     )
+
+
+def test_an_old_run_tried_again_is_stuck_only_when_the_new_try_is(client, auth, ci, session, model, monkeypatch):
+    reviewed(client, auth, ci, session)
+    run = session.query(AgentRun).one()
+    run.created_at = datetime.now(UTC) - timedelta(days=1)
+    session.commit()
+    monkeypatch.setattr(svc, "_submit", lambda *a: None)  # the new try is still going on
+    assert client.post(f"/api/automations/runs/{run.id}/retry", headers=auth).status_code == 200
+    assert agent_controls.reap_stuck(session) == 0
+    assert client.get("/api/metrics/health", headers=auth).json()["agent"]["stuck"] == 0
+    session.expire_all()
+    run = session.query(AgentRun).one()
+    assert run.status == "started" and agent_controls.working(run)
+    run.detail = {**run.detail, "since": (datetime.now(UTC) - timedelta(minutes=46)).isoformat()}
+    session.commit()
+    assert agent_controls.reap_stuck(session) == 1
+
+
+def test_a_run_has_one_waiting_comment_even_when_an_earlier_try_finishes_late(client, auth, ci, session, model):
+    reviewed(client, auth, ci, session)
+    run = session.query(AgentRun).one()
+    first = session.query(AgentDraft).one().id
+    svc.work_pr(run.id, "acme/shop", 7)  # another worker for the same run finishes after the first left its comment
+    session.expire_all()
+    (only,) = session.query(AgentDraft).all()
+    assert only.id != first and only.status == "new"
+    only.status = "archived"  # a person's decision stays
+    session.commit()
+    svc.work_pr(run.id, "acme/shop", 7)
+    session.expire_all()
+    assert sorted(d.status for d in session.query(AgentDraft)) == ["archived", "new"]
 
 
 def test_a_run_that_finished_long_ago_is_never_marked_failed(client, auth, ci, session, model):

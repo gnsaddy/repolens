@@ -6,6 +6,7 @@ import { useLocation } from "react-router-dom";
 export { REPO_URL, SECURITY_MD_URL };
 
 const LINKS = [
+  { href: "/install", label: "Install" },
   { href: "/about", label: "About" },
   { href: "/security", label: "Security" },
   { href: "/faq", label: "FAQ" },

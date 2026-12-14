@@ -50,7 +50,7 @@ describe("agent summary", () => {
     expect(card).toHaveTextContent("41,230");
     expect(card).toHaveTextContent("of a budget of 100,000");
     expect(card).toHaveTextContent("Last run: PR #7: Fix the user lookup · started");
-    expect(within(card).getByRole("link", { name: "See why" })).toHaveAttribute("href", "/agent");
+    expect(within(card).getByRole("link", { name: "See why" })).toHaveAttribute("href", "/agent?runs=1");
     expect(within(card).getByRole("link", { name: "Read them" })).toHaveAttribute("href", "/agent");
   });
 

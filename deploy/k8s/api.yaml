@@ -20,7 +20,7 @@ spec:
       securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
       initContainers:
         - name: wait-for-db   # the API runs migrations on start: wait for PostgreSQL instead of crash-looping
-          image: ghcr.io/OWNER/repolens-api:latest
+          image: ghcr.io/gnsaddy/repolens-api
           command:
             - python
             - -c
@@ -37,7 +37,7 @@ spec:
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
       containers:
         - name: api
-          image: ghcr.io/OWNER/repolens-api:latest
+          image: ghcr.io/gnsaddy/repolens-api
           ports: [{ containerPort: 8000 }]
           envFrom:
             - configMapRef: { name: repolens-config }

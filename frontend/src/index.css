@@ -25,10 +25,10 @@
   --color-slate-500: #a1a1a1; --color-slate-600: #b4b4b4; --color-slate-700: #cfcfcf; --color-slate-800: #e5e5e5; --color-slate-900: #f4f4f4;
   /* Tinted blocks (badges, notes) keep their coloured text and border but sit on the same neutral backgrounds as everything else. */
   --color-indigo-50: #272727; --color-indigo-100: #313131; --color-indigo-200: #3d4490; --color-indigo-400: #a5b4fc; --color-indigo-700: #a5b4fc; --color-indigo-900: #c7d2fe;
-  --color-emerald-50: #272727; --color-emerald-100: #313131; --color-emerald-200: #1d5a47; --color-emerald-600: #34d399; --color-emerald-700: #6ee7b7; --color-emerald-900: #a7f3d0;
+  --color-emerald-50: #272727; --color-emerald-100: #313131; --color-emerald-200: #1d5a47; --color-emerald-600: #34d399; --color-emerald-700: #6ee7b7; --color-emerald-800: #a7f3d0; --color-emerald-900: #a7f3d0;
   --color-amber-50: #272727; --color-amber-100: #313131; --color-amber-600: #fbbf24; --color-amber-700: #fcd34d; --color-amber-800: #fde68a; --color-amber-900: #fef3c7;
   --color-red-50: #272727; --color-red-100: #313131; --color-red-200: #5b2128; --color-red-600: #f87171; --color-red-700: #fca5a5; --color-red-800: #fecaca;
-  --color-blue-50: #272727; --color-blue-700: #93c5fd; --color-violet-50: #272727; --color-violet-600: #c4b5fd; --color-violet-700: #c4b5fd;
+  --color-blue-50: #272727; --color-blue-700: #93c5fd; --color-blue-800: #bfdbfe; --color-violet-50: #272727; --color-violet-600: #c4b5fd; --color-violet-700: #c4b5fd;
   --color-sky-600: #38bdf8;
 }
 .dark .bg-white { background-color: var(--color-surface); }
@@ -160,4 +160,17 @@ body { @apply bg-canvas text-ink antialiased; }
   .land-bar { transform: scaleX(var(--v)); transition: none; }
   .land-flow-dot, .land-ring { animation: none !important; }
   .land-ring { opacity: 0.3; transform: scale(2); }
+}
+
+/* Landing: the drawn product windows and the sources diagram */
+.land-win-line { opacity: 0; transform: translateY(0.75rem); animation: land-line 600ms var(--ease-land) forwards; animation-delay: calc(var(--i, 0) * 140ms); }
+@keyframes land-line { to { opacity: 1; transform: none; } }
+.land-meter { transform: scaleX(0); transform-origin: left; animation: land-meter 900ms var(--ease-land) forwards; animation-delay: calc(var(--i, 0) * 140ms + 300ms); }
+@keyframes land-meter { to { transform: scaleX(var(--v)); } }
+.land-pulse { animation: land-pulse 2.4s var(--ease-land) infinite; }
+@keyframes land-pulse { 0% { opacity: 0.8; transform: scale(1); } 100% { opacity: 0; transform: scale(1.8); } }
+@media (prefers-reduced-motion: reduce) {
+  .land-win-line { animation: none; opacity: 1; transform: none; }
+  .land-meter { animation: none; transform: scaleX(var(--v)); }
+  .land-pulse { animation: none; opacity: 0; }
 }

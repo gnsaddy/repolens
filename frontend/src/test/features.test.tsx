@@ -26,7 +26,7 @@ const full: FeatureDraftView = {
   pr_title: "Add a discount", pr_body: "Adds an optional percentage.", note: "A draft is text only. Nothing was applied, branched or pushed. Copy it where you want it and test it.",
 };
 
-function open(opts: { role?: string; drafts?: FeatureDraft[]; fail?: string; reuse?: boolean; theirs?: boolean; extra?: number; draft?: Partial<FeatureDraftView> } = {}) {
+function open(opts: { role?: string; drafts?: FeatureDraft[]; fail?: string; reuse?: boolean; theirs?: boolean; extra?: number; draft?: Partial<FeatureDraftView>; at?: string } = {}) {
   const calls: { url: string; method: string; body?: Record<string, unknown> }[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = String(input), method = init?.method ?? "GET";
@@ -37,12 +37,15 @@ function open(opts: { role?: string; drafts?: FeatureDraft[]; fail?: string; reu
     if (url.endsWith("/features")) return json({ drafts: opts.drafts ?? [opts.theirs ? { ...short, mine: false, shared: true, author_name: "ann" } : short] });
     if (url.includes("/features/d1") && method === "DELETE") return json(null, 204);
     if (url.includes("/features/d1") && method === "PATCH") return json({ ...full, shared: JSON.parse(String(init?.body)).shared });
-    if (url.includes("/features/d1")) return json(opts.draft ? { ...full, ...opts.draft } : opts.theirs ? { ...full, mine: false, shared: true, author_name: "ann" } : full);
+    if (/\/features\/d\d+$/.test(url)) return json(opts.draft ? { ...full, ...opts.draft } : opts.theirs ? { ...full, mine: false, shared: true, author_name: "ann" } : full);
     return json({});
   });
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AuthProvider><FeedbackProvider><MemoryRouter><FeaturesPage /></MemoryRouter></FeedbackProvider></AuthProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AuthProvider><FeedbackProvider><MemoryRouter initialEntries={[opts.at ?? "/features"]}><FeaturesPage /></MemoryRouter></FeedbackProvider></AuthProvider></QueryClientProvider>);
   return calls;
 }
+
+const DRAFTS = "/features?tab=drafts";
+const part = async (name: RegExp | string) => userEvent.click(await screen.findByRole("tab", { name }));
 
 describe("Build a feature", () => {
   it("offers only indexed code repositories, and sends the request for a draft", async () => {
@@ -61,16 +64,20 @@ describe("Build a feature", () => {
   });
 
   it("shows the impact, the review with its limits, the change and the pull request text", async () => {
-    open();
+    open({ at: DRAFTS });
     await userEvent.click(await screen.findByRole("button", { name: /^Add a discount/ }));
+    await part("What it affects");
     const impact = await screen.findByLabelText("Impact");
     expect(impact).toHaveTextContent("app/pricing.py is used by 2 places in billing and 1 you cannot access");
+    await part(/^Checks/);
     const review = screen.getByLabelText("Review");
     expect(review).toHaveTextContent("1 error");
     expect(review).toHaveTextContent("Would not parse: line 1");
     expect(review).toHaveTextContent("Read, not run");
+    await part("Code change");
     expect(screen.getByLabelText("Change")).toHaveTextContent("+def compute_total(items, discount=0):");
     expect(screen.getByLabelText("Change")).toHaveTextContent("tests/test_discount.py (test)");
+    await part("Pull request text");
     expect(screen.getByLabelText("Pull request text")).toHaveTextContent("Adds an optional percentage.");
     expect(screen.getByLabelText("Draft summary")).toHaveTextContent("Nothing was applied, branched or pushed");
   });
@@ -92,7 +99,7 @@ describe("Build a feature", () => {
   });
 
   it("deletes a draft after asking", async () => {
-    const calls = open();
+    const calls = open({ at: DRAFTS });
     await userEvent.click(await screen.findByRole("button", { name: /^Add a discount/ }));
     await userEvent.click(await screen.findByRole("button", { name: "Delete draft" }));
     await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
@@ -100,7 +107,7 @@ describe("Build a feature", () => {
   });
 
   it("shares a draft with the workspace and makes it private again", async () => {
-    const calls = open();
+    const calls = open({ at: DRAFTS });
     await userEvent.click(await screen.findByRole("button", { name: /^Add a discount/ }));
     expect(await screen.findByText("private to you")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Share with workspace/ }));
@@ -111,29 +118,29 @@ describe("Build a feature", () => {
   });
 
   it("deletes a draft from the list too, after asking", async () => {
-    const calls = open();
+    const calls = open({ at: DRAFTS });
     await userEvent.click(await screen.findByRole("button", { name: "Delete Add a discount" }));
     await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/features/d1"))).toBe(true));
   });
 
   it("shows who shared a draft and offers the reader no share or delete", async () => {
-    open({ theirs: true });
+    open({ theirs: true, at: DRAFTS });
     const item = await screen.findByRole("button", { name: /^Add a discount/ });
     expect(item).toHaveTextContent("ann");
     expect(item).toHaveTextContent("shared");
     expect(screen.queryByRole("button", { name: /^Delete / })).toBeNull();
     await userEvent.click(item);
-    await screen.findByLabelText("Impact");
+    await screen.findByLabelText("Plan");
     expect(screen.getByText("shared by ann")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Share with workspace|Make private/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete draft" })).toBeNull();
   });
 
   it("lets a viewer read drafts but not make or delete them", async () => {
-    open({ role: "viewer", theirs: true });
+    open({ role: "viewer", theirs: true, at: DRAFTS });
     await userEvent.click(await screen.findByRole("button", { name: /^Add a discount/ }));
-    await screen.findByLabelText("Impact");
+    await screen.findByLabelText("Plan");
     expect(screen.queryByRole("button", { name: /Draft the feature/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete draft" })).toBeNull();
   });
@@ -152,6 +159,8 @@ describe("Build a feature", () => {
     await userEvent.type(screen.getByLabelText("What should it do?"), "Add a discount to the order total");
     await userEvent.click(screen.getByRole("button", { name: /Draft the feature/ }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/features") && JSON.stringify(c.body?.related_repo_ids) === '["b"]')).toBe(true));
+    await screen.findByLabelText("Plan");  // sending shows the draft; the form is as it was when you go back
+    await part("New feature");
     await userEvent.selectOptions(screen.getByLabelText("Repository"), "b");  // billing is now the main one: it leaves the list
     const again = await screen.findByRole("group", { name: "Other repositories" });
     expect(within(again).queryByLabelText("billing")).toBeNull();
@@ -168,6 +177,7 @@ describe("Build a feature", () => {
 
   it("shows what the model knew about other repositories, and counts what it cannot show", async () => {
     open({
+      at: DRAFTS,
       draft: {
         related: [{ id: "b", name: "billing" }], related_hidden: 1,
         context: {
@@ -178,6 +188,7 @@ describe("Build a feature", () => {
       },
     });
     await userEvent.click(await screen.findByRole("button", { name: /^Add a discount/ }));
+    await part("What it affects");
     const card = await screen.findByLabelText("Context");
     expect(card).toHaveTextContent("Code shown read only from: billing.");
     expect(card).toHaveTextContent("1 more repository was used that you cannot access.");
@@ -189,8 +200,74 @@ describe("Build a feature", () => {
   });
 
   it("says so when no other repository was involved", async () => {
-    open();
+    open({ at: DRAFTS });
     await userEvent.click(await screen.findByRole("button", { name: /^Add a discount/ }));
+    await part("What it affects");
     expect(await screen.findByLabelText("Context")).toHaveTextContent("The model saw only this repository's code");
+  });
+
+  it("starts with one question and says what comes back, with no old drafts in the way", async () => {
+    open();
+    expect(await screen.findByText("What do you want to build?")).toBeInTheDocument();
+    expect(screen.getByLabelText("What you get")).toHaveTextContent("Pull request text");
+    expect(screen.queryByLabelText("Drafts")).toBeNull();
+  });
+
+  it("says first whether the draft needs work, and shows one part at a time", async () => {
+    open({ at: DRAFTS });
+    const summary = await screen.findByLabelText("Draft summary");
+    expect(summary).toHaveTextContent("Needs work: the checks found 1 error.");
+    expect(screen.getByLabelText("Plan")).toHaveTextContent("Add an optional percentage.");
+    expect(screen.queryByLabelText("Change")).toBeNull();
+    await userEvent.click(within(summary).getByRole("button", { name: "See what is wrong" }));
+    expect(screen.getByLabelText("Review")).toHaveTextContent("Would not parse: line 1");
+    expect(screen.queryByLabelText("Plan")).toBeNull();
+  });
+
+  it("does not call a draft proven when the checks found no error", async () => {
+    open({ at: DRAFTS, draft: { review: { ...full.review, ok: true, errors: 0 } } });
+    expect(await screen.findByLabelText("Draft summary")).toHaveTextContent("No errors found by reading it. It has not been run.");
+  });
+
+  const broken: Partial<FeatureDraftView> = { status: "failed", ok: null, error: "The AI model is busy (503).", request: "Add a discount\nwith validation", related: [{ id: "b", name: "billing" }] };
+
+  it("shows what a failed draft asked for and tries it again with the same settings", async () => {
+    const calls = open({ at: DRAFTS, drafts: [{ ...short, status: "failed", ok: null }], draft: broken });
+    await part("Failed (1)");  // the newest failure is already open
+    expect(await screen.findByLabelText("What you asked for")).toHaveTextContent("with validation");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({ repo_id: "a", request: "Add a discount\nwith validation", fresh: true, related_repo_ids: ["b"] }));
+  });
+
+  it("says why when trying again fails too", async () => {
+    open({ at: DRAFTS, drafts: [{ ...short, status: "failed", ok: null }], draft: broken, fail: "The model quota is used up." });
+    await part("Failed (1)");  // the newest failure is already open
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/quota is used up/)).toBeInTheDocument();
+  });
+
+  it("lets a viewer read what failed but not try it again", async () => {
+    open({ role: "viewer", at: DRAFTS, drafts: [{ ...short, status: "failed", ok: null, mine: false, shared: true }], draft: { ...broken, mine: false, shared: true } });
+    await part("Failed (1)");  // the newest failure is already open
+    await screen.findByLabelText("What you asked for");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("keeps failed drafts on their own tab, and says when one was made later after all", async () => {
+    const before = new Date(Date.now() - 3_600_000).toISOString();
+    open({ at: DRAFTS, drafts: [short, { ...short, id: "d9", title: "Broken try", status: "failed", ok: null }, { ...short, id: "d8", status: "failed", ok: null, created_at: before }] });
+    const list = await screen.findByLabelText("Drafts");
+    expect(screen.getByRole("tab", { name: "Drafts (1)" })).toBeInTheDocument();
+    expect(list).not.toHaveTextContent("Broken try");
+    await part("Failed (2)");
+    const broken = await screen.findByLabelText("Failed drafts");
+    expect(broken).toHaveTextContent("Broken try");
+    expect(within(broken).getAllByText("a later draft with this title was made")).toHaveLength(1);
+  });
+
+  it("has no Failed tab when nothing failed", async () => {
+    open({ at: DRAFTS });
+    await screen.findByLabelText("Drafts");
+    expect(screen.queryByRole("tab", { name: /Failed/ })).toBeNull();
   });
 });

@@ -101,7 +101,7 @@ export default function AgentInbox() {
   return (
     <Card aria-label="Inbox">
       <CardTitle icon={Tray} right={<span className="caption-5 text-muted">{counts?.open ?? 0} waiting</span>}>Inbox</CardTitle>
-      <p className="mb-3 caption-5 text-muted">Nothing the agent writes goes to GitHub by itself. A comment waits here until you read it, edit it if you like, and post it. What you posted stays under Posted; Archive sets a draft or a posted comment aside (a posted comment stays on GitHub).</p>
+      <p className="mb-3 caption-5 text-muted">Nothing the agent writes goes to GitHub by itself. Archive sets an item aside; a posted comment stays on GitHub.</p>
       <div role="tablist" aria-label="Inbox sections" className="mb-2 flex gap-1 border-b border-line">
         {TABS.map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn("-mb-px border-b-2 px-3 py-2 body-6", tab === k ? "border-brand text-brand" : "border-transparent text-muted hover:text-ink")}>{label}{counts ? ` ${counts[k]}` : ""}</button>))}

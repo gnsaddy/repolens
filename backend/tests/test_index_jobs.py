@@ -283,3 +283,20 @@ def test_an_unknown_git_error_is_quoted_without_tokens_or_credentials():
     assert said.startswith("Git reported: fatal: odd failure at 'https://host.example/a.git'")
     for secret in ("s3cr3tvalue", "abc123def", "opaque0token", token, "noise"):
         assert secret not in said
+
+
+def test_the_loops_start_by_default_and_stay_off_when_switched_off(session, monkeypatch):
+    """The test suite switches them off, because a loop on the one shared test connection can roll back a slow test's open transaction."""
+    import asyncio
+
+    async def started() -> int:
+        before = len(asyncio.all_tasks())
+        async with main.lifespan(None):  # type: ignore[arg-type]
+            return len(asyncio.all_tasks()) - before
+
+    monkeypatch.setenv("REPOLENS_BACKGROUND_LOOPS", "false")
+    config.get_settings.cache_clear()
+    assert asyncio.run(started()) == 0
+    monkeypatch.setenv("REPOLENS_BACKGROUND_LOOPS", "true")
+    config.get_settings.cache_clear()
+    assert asyncio.run(started()) >= 5

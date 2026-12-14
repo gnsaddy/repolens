@@ -104,6 +104,12 @@ class GitHubClient:
         return str(out.get("html_url") or "")
 
     # ---- reading CI: the jobs of a workflow run that failed, and their logs ----
+    def list_finished_runs(self, repo: str, limit: int = 50) -> list[dict]:
+        """The most recently made workflow runs that have finished, however they ended."""
+        d = self._get(f"/repos/{repo}/actions/runs", status="completed", per_page=min(limit, 100))
+        runs = d.get("workflow_runs") if isinstance(d, dict) else None
+        return runs[:limit] if isinstance(runs, list) else []
+
     def failed_jobs(self, repo: str, run_id: int) -> list[dict]:
         d = self._get(f"/repos/{repo}/actions/runs/{run_id}/jobs", per_page=100, filter="latest")
         jobs = d.get("jobs", []) if isinstance(d, dict) else []

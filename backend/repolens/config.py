@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     # Once this many hours, repositories that changed since their last index (and ones whose last index failed) are
     # indexed again. 0 turns it off.
     auto_reindex_hours: float = 24.0
+    # How often, in seconds, RepoLens asks GitHub for newly merged pull requests, for the rules that review merges.
+    # Never more often than every 30 seconds. 0 turns the check off.
+    merge_check_seconds: float = 60.0
     # When an index finishes and the workspace has saved questions, a free retrieval run checks them once this many
     # seconds have passed with nothing else indexing (several repositories finish together: one run, not one each).
     auto_quality_checks: bool = True
@@ -118,6 +121,7 @@ class Settings(BaseSettings):
     # Investigation limits
     max_investigation_loops: int = 2
     run_jobs_inline: bool = False  # tests: run background jobs synchronously
+    background_loops: bool = True  # tests turn this off (the loops share the test connection)
     # Telemetry
     otlp_endpoint: str = ""
     service_name: str = "repolens-api"

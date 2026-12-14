@@ -17,3 +17,5 @@ make dev-web       # terminal 2: web on :5173
 4. Press **Confirm** on the root cause. Now try **Draft a runbook**, **Propose a fix** (needs a connected model for anything beyond simple cases), **Change Risk** on the same commit, and **Ask** on the Knowledge page.
 
 Everything runs on your machine. To use a model for better wording, add one under **Settings**; RepoLens never sends anything to a model you did not connect. For Docker, Kubernetes and production settings see the [README](../README.md) and [operations guide](operations.md).
+
+Next: the [user guide](guide/README.md) has one page for each feature.

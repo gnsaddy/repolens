@@ -12,7 +12,8 @@ spec:
   project: default
   source:
     repoURL: https://github.com/gnsaddy/repolens.git      # use your own configuration repository or fork (see docs/operations.md)
-    targetRevision: main                                  # production: pin a release tag such as v0.1.0
+    targetRevision: main                                  # production: pin a release tag such as v0.2.6. On main a new version's
+    #                                                       images exist only after CI has passed there and CD has published them
     path: deploy/overlays/production
   destination:
     server: https://kubernetes.default.svc

@@ -28,6 +28,8 @@ const full: PersonaRunView = {
   notes: { coverage: [{ file: "app/auth.py", whole: true }, { file: "app/big.py", whole: false }], dropped: 2, reasons: ["a", "b"], limit: "Read by a model, not run. A finding quotes real code, but that does not make it correct; check it." },
 };
 
+const READ = "/personas?tab=reviews";
+
 const designRun: PersonaRunView = {
   ...full, persona: "architect", persona_name: "Architect", mode: "design", findings: [], summary: "A small service that looks users up.",
   notes: {
@@ -41,7 +43,7 @@ const designRun: PersonaRunView = {
   },
 };
 
-function open(opts: { design?: boolean; mainFiles?: boolean; standing?: string;  role?: string; fail?: string; reuse?: boolean; theirs?: boolean; empty?: boolean; architectNotes?: boolean } = {}) {
+function open(opts: { design?: boolean; mainFiles?: boolean; standing?: string;  role?: string; fail?: string; reuse?: boolean; theirs?: boolean; empty?: boolean; architectNotes?: boolean; at?: string; runs?: PersonaRunShort[]; one?: Partial<PersonaRunView> } = {}) {
   const calls: { url: string; method: string; body?: Record<string, unknown> }[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = String(input), method = init?.method ?? "GET";
@@ -50,6 +52,9 @@ function open(opts: { design?: boolean; mainFiles?: boolean; standing?: string; 
     if (url.endsWith("/repositories")) return json(repos);
     if (url.endsWith("/personas")) return json({ personas });
     if (url.endsWith("/personas/runs") && method === "POST") return opts.fail ? json({ detail: opts.fail }, 409) : opts.design ? json(designRun, 201) : json({ ...full, reused: opts.reuse && !JSON.parse(String(init?.body)).fresh }, 201);
+    if (url.endsWith("/personas/runs") && opts.runs) return json({ runs: opts.runs });
+    if (opts.one && method === "GET" && url.includes("/personas/runs/r1")) return json({ ...full, ...opts.one });
+    if (opts.runs && /\/personas\/runs\/r\d+$/.test(url)) return json(full);
     if (url.endsWith("/personas/runs")) return json({ runs: [opts.theirs ? { ...short, mine: false, shared: true, author_name: "ann" } : short] });
     if (url.includes("/personas/runs/r1") && method === "DELETE") return json(null, 204);
     if (url.includes("/personas/runs/r1") && method === "PATCH") return json({ ...full, shared: JSON.parse(String(init?.body)).shared });
@@ -60,7 +65,7 @@ function open(opts: { design?: boolean; mainFiles?: boolean; standing?: string; 
     if (url.includes("/personas/runs/r1")) return json(opts.empty ? { ...full, findings: [], notes: { ...full.notes, dropped: 0 } } : opts.theirs ? { ...full, mine: false, shared: true, author_name: "ann" } : full);
     return json({});
   });
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AuthProvider><FeedbackProvider><MemoryRouter><PersonasPage /></MemoryRouter></FeedbackProvider></AuthProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AuthProvider><FeedbackProvider><MemoryRouter initialEntries={[opts.at ?? "/personas"]}><PersonasPage /></MemoryRouter></FeedbackProvider></AuthProvider></QueryClientProvider>);
   return calls;
 }
 
@@ -80,7 +85,7 @@ describe("Agent personas", () => {
   });
 
   it("shows each finding with the code it quotes, where it is, and what the review saw and dropped", async () => {
-    open();
+    open({ at: READ });
     await userEvent.click(await screen.findByRole("button", { name: /^the user lookup/ }));
     const findings = await screen.findByLabelText("Findings");
     expect(findings).toHaveTextContent("SQL injection in find_user");
@@ -95,7 +100,7 @@ describe("Agent personas", () => {
   });
 
   it("does not say a clean review means nothing is wrong", async () => {
-    open({ empty: true });
+    open({ at: READ, empty: true });
     await userEvent.click(await screen.findByRole("button", { name: /^the user lookup/ }));
     expect(await screen.findByText(/does not mean there is nothing to find/)).toBeInTheDocument();
   });
@@ -117,7 +122,7 @@ describe("Agent personas", () => {
   });
 
   it("shares a review and makes it private again, and deletes it from the page or the list after asking", async () => {
-    const calls = open();
+    const calls = open({ at: READ });
     await userEvent.click(await screen.findByRole("button", { name: /^the user lookup/ }));
     expect(await screen.findByText("private to you")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Share with workspace/ }));
@@ -130,7 +135,7 @@ describe("Agent personas", () => {
   });
 
   it("shows who shared a review and offers its reader no share or delete; a viewer cannot ask", async () => {
-    open({ role: "viewer", theirs: true });
+    open({ at: READ, role: "viewer", theirs: true });
     const item = await screen.findByRole("button", { name: /^the user lookup/ });
     expect(item).toHaveTextContent("ann");
     expect(screen.queryByRole("button", { name: /Ask the/ })).toBeNull();
@@ -143,7 +148,7 @@ describe("Agent personas", () => {
   });
 
   it("shows an architect what it was told about other repositories, and counts what it cannot show", async () => {
-    open({ architectNotes: true });
+    open({ at: READ, architectNotes: true });
     await userEvent.click(await screen.findByRole("button", { name: /^the user lookup/ }));
     const card = await screen.findByLabelText("Dependencies");
     expect(card).toHaveTextContent("app/auth.py is used by billing");
@@ -156,9 +161,9 @@ describe("Agent personas", () => {
     const group = await screen.findByRole("group", { name: "Persona" });
     await userEvent.click(within(group).getByRole("radio", { name: /Architect/ }));
     await userEvent.type(screen.getByLabelText("What should it look at?"), "the orders module");
+    expect(within(group).getByRole("radio", { name: /Developer/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Ask the architect/ }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/personas/runs") && c.body?.persona === "architect")).toBe(true));
-    expect(within(group).getByRole("radio", { name: /Developer/ })).toBeInTheDocument();
   });
 
   it("lets a persona switch to its own overview, and a blank box asks for the whole repository", async () => {
@@ -173,7 +178,7 @@ describe("Agent personas", () => {
   });
 
   it("shows the design: high-level and low-level text, components and flows with their files, the diagram, and what it could not tell", async () => {
-    open({ design: true });
+    open({ at: READ, design: true });
     await userEvent.click(await screen.findByRole("button", { name: /^the user lookup/ }));
     expect(await screen.findByLabelText("High level design")).toHaveTextContent("Looks users up in a database.");
     expect(screen.getByLabelText("Components")).toHaveTextContent("auth — looks users up");
@@ -188,13 +193,13 @@ describe("Agent personas", () => {
   });
 
   it("says when nothing in the request matched and the main files were read instead", async () => {
-    open({ mainFiles: true });
+    open({ at: READ, mainFiles: true });
     await userEvent.click(await screen.findByRole("button", { name: /^the user lookup/ }));
     expect(await screen.findByRole("note")).toHaveTextContent("it read the repository's main files: app/auth.py, app/main.py");
   });
 
   it("says which files a dependency or documentation review always reads", async () => {
-    open({ standing: "docs-reviewer" });
+    open({ at: READ, standing: "docs-reviewer" });
     await userEvent.click(await screen.findByRole("button", { name: /^the user lookup/ }));
     expect(await screen.findByRole("note")).toHaveTextContent("always reads the repository's documentation, whatever you ask about: README.md, docs/guide.md");
   });
@@ -208,5 +213,98 @@ describe("Agent personas", () => {
       await userEvent.click(within(picker).getByRole("radio", { name: label }));
       expect(screen.getByRole("button", { name: action })).toBeEnabled();  // an empty box is fine
     }
+  });
+
+  it("starts with only the question: descriptions for the chosen persona, and no list of old reviews", async () => {
+    open();
+    const group = await screen.findByRole("group", { name: "Persona" });
+    expect(group).toHaveTextContent("Reads code for ways it could be attacked.");
+    expect(group).not.toHaveTextContent("Reads how the code is structured.");
+    expect(screen.queryByLabelText("Reviews")).toBeNull();
+    await userEvent.click(within(group).getByRole("radio", { name: /Architect/ }));
+    expect(group).toHaveTextContent("Reads how the code is structured.");
+    await userEvent.click(screen.getByRole("button", { name: "How it works" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("One whose quote is not in the file is dropped");
+  });
+
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+  const run = (id: string, over: Partial<PersonaRunShort>): PersonaRunShort => ({ ...short, id, high: 0, ...over });
+  const many = [
+    run("r1", { persona: "developer", persona_name: "Developer", status: "failed", found: 0, created_at: ago(1) }),
+    run("r2", { persona: "developer", persona_name: "Developer", found: 2, created_at: ago(30) }),
+    run("r3", { found: 0, created_at: ago(31) }),
+    run("r4", { found: 0, created_at: ago(90) }),
+    run("r5", { title: "the order total", status: "failed", found: 0, created_at: ago(200) }),
+  ];
+
+  it("shows one entry for each question, with one result for each persona and the rest folded away", async () => {
+    open({ at: READ, runs: many });
+    const list = await screen.findByLabelText("Reviews");
+    expect(screen.getByRole("tab", { name: /Reviews \(1\)/ })).toHaveAttribute("aria-selected", "true");
+    expect(within(list).getAllByRole("button", { name: /^the user lookup/ })).toHaveLength(1);
+    const developer = within(list).getByRole("button", { name: /^Developer/ });
+    expect(developer).toHaveTextContent("2 findings");  // the last one that finished
+    expect(developer).toHaveTextContent("a later try failed");  // and it does not hide that the newest did not
+    expect(within(list).getByRole("button", { name: /^Security auditor/ })).toHaveTextContent("no findings");
+    expect(list).not.toHaveTextContent("the order total");
+    await userEvent.click(within(list).getByRole("button", { name: "Show 2 earlier tries" }));
+    expect(within(list).getByRole("button", { name: /^Developer · failed/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Failed (2)" }));  // the developer's latest try, and the order total
+    const broken = await screen.findByLabelText("Failed reviews");
+    expect(within(broken).getAllByRole("listitem")).toHaveLength(2);
+    expect(broken).toHaveTextContent("the order total");
+    expect(broken).not.toHaveTextContent("Security auditor · shop · 1 h");  // that one finished
+  });
+
+  it("can show one specialist only", async () => {
+    open({ at: READ, runs: many });
+    const list = await screen.findByLabelText("Reviews");
+    await userEvent.selectOptions(within(list).getByLabelText("Specialist"), "developer");
+    expect(within(list).queryByRole("button", { name: /^Security auditor/ })).toBeNull();
+    expect(within(list).getByRole("button", { name: /^Developer/ })).toBeInTheDocument();
+  });
+
+  it("opens the review a link names, on the Reviews tab", async () => {
+    open({ at: "/personas?run=r1" });
+    expect(await screen.findByLabelText("Findings")).toHaveTextContent("SQL injection in find_user");
+    expect(screen.getByRole("tab", { name: /Reviews/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  const failed: Partial<PersonaRunView> = { status: "failed", error: "The AI model is busy (503).", findings: [], notes: { mode: "design", coverage: [], dropped: 0, reasons: [], limit: "" } };
+  const FAILED = "/personas?run=r1";
+  const sent = (calls: { method: string; body?: Record<string, unknown> }[]) => calls.find((c) => c.method === "POST")?.body;
+
+  it("tries a failed review again with the same words and kind", async () => {
+    const calls = open({ at: FAILED, one: failed });
+    expect(await screen.findByLabelText("What you asked for")).toHaveTextContent("the user lookup");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(sent(calls)).toEqual({ repo_id: "a", persona: "security-auditor", request: "the user lookup", fresh: true, mode: "design" }));
+  });
+
+  it("asks which kind to try again when an older run did not record it", async () => {
+    const calls = open({ at: FAILED, one: { ...failed, persona: "architect", notes: {} as PersonaRunView["notes"] } });
+    await screen.findByText(/did not record which of the two/);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Try again as a review" }));
+    await waitFor(() => expect(sent(calls)?.mode).toBe("review"));
+  });
+
+  it("sends a review the agent made back to the agent, which has the pull request's files", async () => {
+    open({ at: FAILED, role: "admin", one: { ...failed, request: "Review pull request #5: a change\n\nChanged files: a.py" } });
+    expect(await screen.findByRole("link", { name: "Open its recent runs" })).toHaveAttribute("href", "/agent?tab=pulls&runs=1");
+    expect(screen.queryByRole("button", { name: /Try again/ })).toBeNull();
+  });
+
+  it("offers a viewer no retry", async () => {
+    open({ at: FAILED, role: "viewer", one: { ...failed, mine: false, shared: true } });
+    await screen.findByLabelText("What you asked for");
+    expect(screen.queryByRole("button", { name: /Try again/ })).toBeNull();
+  });
+
+  it("counts a failure only while its latest try is the failed one", async () => {
+    const passed = [run("r2", { persona: "developer", persona_name: "Developer", created_at: ago(1) }), run("r1", { persona: "developer", persona_name: "Developer", status: "failed", created_at: ago(9) })];
+    open({ at: READ, runs: passed });
+    await screen.findByLabelText("Reviews");
+    expect(screen.queryByRole("tab", { name: /Failed/ })).toBeNull();
   });
 });

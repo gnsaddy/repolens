@@ -14,7 +14,7 @@ from ..models import CacheEntry, CodeChunk, Document, KGEdge, KGNode, Repository
 from ..telemetry import ANSWER_SECONDS, ANSWERS
 from . import answer_memory, context, inventory, name_check, skills, usage, walkthrough
 from .access import Scope
-from .graph import neighbors, node_dict
+from .graph import chunk_nodes, neighbors, node_dict
 from .links import file_url
 from .llm import LLMClient, LLMUnavailable, describe_failure
 from .llm_router import Task
@@ -61,12 +61,7 @@ def _kind(chunk_type: str) -> str:
 
 def _nodes_for_chunks(db: Session, org: str, chunks: list[CodeChunk]) -> dict[str, KGNode]:
     """chunk_id -> node (falls back to the containing file/doc node)."""
-    ids = [c.id for c in chunks]
-    by_chunk: dict[str, KGNode] = {
-        n.chunk_id: n
-        for n in db.scalars(select(KGNode).where(KGNode.org_id == org, KGNode.chunk_id.in_(ids)))
-        if n.chunk_id
-    }
+    by_chunk = chunk_nodes(db, org, [c.id for c in chunks])
     missing = [c for c in chunks if c.id not in by_chunk]
     if missing:
         file_nodes = db.scalars(

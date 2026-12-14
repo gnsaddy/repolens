@@ -755,16 +755,13 @@ def build_graph(ctx: Ctx):
 def _graph_context(ctx: Ctx, tops: list[dict], names: dict[str, str]) -> tuple[list[dict], list[dict]]:
     """Cartographer: documentation that mentions the suspect symbols, and tests covering their files."""
     from ..models import KGNode
-    from ..services.graph import neighbors
+    from ..services.graph import chunk_nodes, neighbors
 
     docs: list[dict] = []
     tests: list[dict] = []
     seen: set[tuple] = set()
     chunk_ids = [h["chunk_id"] for h in tops]
-    by_chunk = {
-        n.chunk_id: n
-        for n in ctx.db.scalars(select(KGNode).where(KGNode.org_id == ctx.org_id, KGNode.chunk_id.in_(chunk_ids)))
-    }
+    by_chunk = chunk_nodes(ctx.db, ctx.org_id, chunk_ids)
     for h in tops:
         node = by_chunk.get(h["chunk_id"])
         if node is None:

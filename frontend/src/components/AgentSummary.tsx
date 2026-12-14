@@ -25,7 +25,7 @@ export default function AgentSummary({ detailed = false }: { detailed?: boolean 
         <div className="space-y-3">
           <StatGroup items={[
             { label: "Runs, last day", value: s.runs_24h, hint: s.working_now ? `${s.working_now} going on now` : undefined },
-            { label: "Failed", value: s.failed_24h, hint: s.failed_24h ? <Link to="/agent" className="text-brand hover:underline">See why</Link> : "none" },
+            { label: "Failed", value: s.failed_24h, hint: s.failed_24h ? <Link to="/agent?runs=1" className="text-brand hover:underline">See why</Link> : "none" },
             { label: "Waiting in the Inbox", value: s.waiting, hint: s.waiting ? <Link to="/agent" className="text-brand hover:underline">Read them</Link> : "nothing" },
             { label: "Tokens, last day", value: s.tokens_used.toLocaleString(), hint: s.token_budget ? `of a budget of ${s.token_budget.toLocaleString()}` : "no budget set" },
           ]} />
