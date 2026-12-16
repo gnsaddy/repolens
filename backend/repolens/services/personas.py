@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from ..models import CodeChunk, KGNode, PersonaRun, Repository
 from ..security import redact_stored
-from . import features, fixes, gitops
+from . import agent_setup, features, fixes, gitops
 from . import risk as oracle
 from .access import Scope
 from .answer_memory import _words
@@ -707,6 +707,8 @@ def run(
     if persona.uses_dependencies:
         facts, hidden = features.dependency_facts(db, org, scope, repo, list(texts))
         prompt += features.context_prompt(facts, hidden, [])
+    if persona_key == "security-auditor" and not design:
+        prompt += agent_setup.prompt_block(db, repo.id)
     task = Task("persona-reviewer", prompt_chars=len(prompt), evidence=len(texts), prefer="strong")
 
     def valid(t: str) -> bool:

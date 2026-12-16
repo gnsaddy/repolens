@@ -123,6 +123,10 @@ OAuth authorization code flow with PKCE. The OAuth client secret lives only in t
 
 A persona review sends the request and the text of up to five matching files to the configured language model, like Ask does, and stores the findings as text. A finding is kept only if it quotes code that is really in a file it was shown, which also stops the model inventing a file or a line. Reviews are never run or applied, secrets are redacted from what is stored, and a review is private to its author (admins cannot read it) until shared, and then only for people who can open its repository. A finding is a lead for a person to check, not a verified vulnerability.
 
+## AI agent setup scan
+
+The scan reads a repository's agent instruction, settings, MCP and hook files from the indexed checkout and never runs them. A finding stores at most 200 characters of the line it is about, with secrets masked and invisible characters written out as their code points, so a planted instruction is shown as text and not followed. Its result is sent to the security auditor persona inside a block marked as data, not instructions, and is deleted with the repository.
+
 ## Feature drafts
 
 When other repositories are involved, the draft stores what the model was shown about them (dependency facts and file names, not their code) and which repositories were used. Every read filters that by what the reader may open: a repository they cannot open is counted, never named, and its facts and files are left out. Their code is only ever shown to the model, read-only, and an edit to it is refused.

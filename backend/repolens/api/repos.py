@@ -13,7 +13,7 @@ from ..deps import Principal, current_principal
 from ..models import Change, CodeChunk, Document, IndexRun, RepoAccess, Repository, User
 from ..schemas import AccessIn, RepoCreate, RepoOut, StorageCleanup
 from ..security import redact_stored
-from ..services import agent_triggers, checkouts, gitops, golden, groups, index_jobs, repo_links, retrieval
+from ..services import agent_setup, agent_triggers, checkouts, gitops, golden, groups, index_jobs, repo_links, retrieval
 from ..services.access import scope_for
 from ..services.indexer import clone_auth_for, index_repository
 from ..services.links import has_embedded_credentials
@@ -209,6 +209,7 @@ def purge_repository(db: Session, repo: Repository) -> None:
             db.execute(table.delete().where(table.c.repo_id == repo.id))
     checkouts.remove_if_unshared(db, repo)
     groups.forget_repo(db, repo.org_id, repo.id)
+    agent_setup.forget(db, repo.id)
     db.delete(repo)
     db.commit()
 
@@ -242,6 +243,16 @@ def runs(repo_id: str, p: Principal = Depends(current_principal), db: Session = 
         }
         for r in rows
     ]
+
+
+@router.get("/repositories/{repo_id}/agent-setup")
+def agent_setup_scan(repo_id: str, p: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    """What the last index found in the repository's AI agent setup files (CLAUDE.md, .mcp.json, hooks...)."""
+    _get_repo(db, p, repo_id)
+    r = agent_setup.result(db, repo_id)
+    if r is None:
+        return {"scanned": False, "files": [], "findings": [], "counts": {s: 0 for s in agent_setup.SEVERITIES}}
+    return {"scanned": True, **r}
 
 
 @router.get("/repositories/{repo_id}/tree")

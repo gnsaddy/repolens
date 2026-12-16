@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import Change, CodeChunk, Document, IndexRun, Repository
 from ..security import redact_stored
-from . import embedding_state, gitops, inventory, routes, search_models, usage
+from . import agent_setup, embedding_state, gitops, inventory, routes, search_models, usage
 from .embeddings import Embedder
 from .graph import build_repo_graph
 from .links import web_base
@@ -123,6 +123,21 @@ def _git_files(path: str, sha: str, max_bytes: int) -> Iterator[tuple[str, str]]
         yield f, raw.decode("utf-8", errors="replace")
 
 
+def _scan_agent_setup(db: Session, repo: Repository, path: str, sha: str) -> None:
+    try:
+        with db.begin_nested():  # an advisory check must never fail the index
+            r = agent_setup.scan_repository(db, repo, path, sha)
+        if r["findings"]:
+            log.warning(
+                "%s: %d finding(s) in AI agent setup files (%s)",
+                repo.name,
+                len(r["findings"]),
+                ", ".join(f"{k}={v}" for k, v in r["counts"].items() if v),
+            )
+    except Exception:
+        log.exception("agent setup scan failed for %s", repo.name)
+
+
 def _flag_doc_drift(db: Session, repo: Repository, path: str, prev: str, new: str) -> None:
     from . import drift
 
@@ -182,6 +197,8 @@ def index_repository(db: Session, repo_id: str, max_commits: int = 300) -> Index
         run.commits_indexed = _index_commits(db, repo, path, embedder, max_commits, run, ref=sha) if path else 0
         run.files_indexed = n_files
         graph = build_repo_graph(db, repo)
+        if path:
+            _scan_agent_setup(db, repo, path, sha)
         if path and repo.indexed_sha:
             _flag_doc_drift(db, repo, path, repo.indexed_sha, sha)
         repo.indexed_sha = sha
