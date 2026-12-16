@@ -16,7 +16,7 @@ from ..services import agent_controls as controls
 from ..services import automations as svc
 from ..services import merge_watch, webhook_log
 from ..services.github import GitHubError
-from ..services.policy import authorize
+from ..services.policy import authorize, authorize_agent_action
 
 router = APIRouter(prefix="/api/automations", tags=["automations"])
 
@@ -188,6 +188,7 @@ def _draft_view(d: AgentDraft, run: dict | None, repo: str, decided_by: str = ""
         "investigations": (run or {}).get("investigations", []),
         "reviews": (run or {}).get("reviews", []),
         "files": (run or {}).get("files", []),
+        "risk": svc.draft_risk(d).as_dict(),
     }
 
 
@@ -353,6 +354,7 @@ def approve(draft_id: str, body: ApproveIn, p: Principal = Depends(current_princ
     authorize(db, p, "automation.post", draft_id)
     if d.status == "posted":
         raise HTTPException(409, "It was posted already")
+    authorize_agent_action(db, p, svc.draft_risk(d, body.body), draft_id)
     try:
         svc.post_draft(db, d, p.user_id, body.body)
     except ValueError as e:

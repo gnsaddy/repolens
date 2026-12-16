@@ -38,7 +38,7 @@ from ..models import (
     User,
 )
 from ..security import redact_stored
-from . import agent_controls, ci_logs
+from . import action_risk, agent_controls, ci_logs
 from .access import scope_for_user_id
 from .github import GitHubError
 from .investigations import create_investigation, submit
@@ -973,17 +973,17 @@ def draft_review(
     if not rows:
         return
     drop_waiting_comments(db, run.id)
-    db.add(
-        AgentDraft(
-            org_id=run.org_id,
-            repo_id=repo.id,
-            run_id=run.id,
-            kind="pr_comment",
-            title=run.title,
-            body=compose_review_comment(rows, number, head, detail),
-            meta={"repo": full_name, "number": number, "head": head, "link": run.link},
-        )
+    draft = AgentDraft(
+        org_id=run.org_id,
+        repo_id=repo.id,
+        run_id=run.id,
+        kind="pr_comment",
+        title=run.title,
+        body=compose_review_comment(rows, number, head, detail),
+        meta={"repo": full_name, "number": number, "head": head, "link": run.link},
     )
+    db.add(draft)
+    agent_controls.note_risk(run, "The review comment", draft_risk(draft))
     db.commit()
 
 
@@ -1002,6 +1002,18 @@ def draft_investigations(db: Session, run: AgentRun, repo: Repository, ids: list
         db.commit()
 
 
+DRAFT_ACTIONS = {"pr_comment": "pull_request.comment", "wiki_proposal": "wiki.proposal"}
+
+
+def draft_risk(draft: AgentDraft, body: str | None = None) -> action_risk.Assessment:
+    """The risk of carrying out what a draft in the inbox proposes, scored on the text that would be posted."""
+    files = [str(f) for f in (draft.meta or {}).get("files", [])][:50]
+    if draft.kind == "wiki_proposal" and (draft.meta or {}).get("path"):
+        files = [str(draft.meta["path"])]
+    text = body if body is not None else draft.body
+    return action_risk.assess(DRAFT_ACTIONS.get(draft.kind, "inbox.draft"), files, text or "")
+
+
 def post_draft(db: Session, draft: AgentDraft, user_id: str, body: str | None = None) -> AgentDraft:
     """Put a drafted comment on its pull request. Called only from an admin's approval; the one place the agent writes
     to GitHub. A footer says an AI wrote it and a person approved it. On a refusal the draft stays, with the reason."""
@@ -1016,6 +1028,11 @@ def post_draft(db: Session, draft: AgentDraft, user_id: str, body: str | None = 
         raise ValueError(f"The comment must be 1 to {MAX_COMMENT} characters")
     if FOOTER.strip() not in text:
         text += FOOTER
+    vetted = draft_risk(draft, text)
+    if vetted.decision == "block":
+        draft.error = action_risk.explain(vetted)
+        db.commit()
+        raise ValueError(draft.error)
     try:
         url = make_client(db, draft.org_id).comment_pull(str(draft.meta["repo"]), int(draft.meta["number"]), text)
     except GitHubError as e:
@@ -1031,7 +1048,7 @@ def post_draft(db: Session, draft: AgentDraft, user_id: str, body: str | None = 
             action="automation.comment_posted",
             target=str(draft.meta.get("repo", ""))[:200],
             allowed=True,
-            detail={"pull_request": draft.meta.get("number"), "comment": url, "draft": draft.id},
+            detail={"pull_request": draft.meta.get("number"), "comment": url, "draft": draft.id, "risk": vetted.score},
         )
     )
     db.commit()
