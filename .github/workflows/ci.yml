@@ -16,6 +16,9 @@ jobs:
     services:
       postgres:
         image: pgvector/pgvector:pg16
+        # Signed-in pulls are not held to Docker Hub's anonymous limit, which runners share (#31).
+        # With the secrets unset, as on a fork's pull request, the runner pulls anonymously as before.
+        credentials: { username: "${{ secrets.DOCKERHUB_USERNAME }}", password: "${{ secrets.DOCKERHUB_TOKEN }}" }
         env: { POSTGRES_PASSWORD: pw, POSTGRES_DB: repolens }
         ports: ["5432:5432"]
         options: >-
@@ -88,8 +91,13 @@ jobs:
   images:
     needs: [backend, frontend]
     runs-on: ubuntu-latest
+    env: { DOCKERHUB_USERNAME: "${{ secrets.DOCKERHUB_USERNAME }}" }  # read by the sign-in step's condition
     steps:
       - uses: actions/checkout@v4
+      - name: Sign in to Docker Hub (skipped when the secrets are not set, as on a fork's pull request)
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@v3
+        with: { username: "${{ secrets.DOCKERHUB_USERNAME }}", password: "${{ secrets.DOCKERHUB_TOKEN }}" }
       - uses: docker/setup-buildx-action@v3
       - name: Build api (no push)
         uses: docker/build-push-action@v6
