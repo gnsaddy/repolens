@@ -10,7 +10,7 @@ import re
 from sqlalchemy.orm import Session
 
 from ..models import AgentDraft, AgentRun
-from . import agent_controls
+from . import agent_controls, job_queue
 from . import automations as auto
 from .access import scope_for_user_id
 
@@ -98,6 +98,7 @@ def on_issue_comment(db: Session, payload: dict) -> dict:
     return {"command": cmd, "started": started}
 
 
+@job_queue.task("automation", recover=False)
 def work_ask(agent_run_id: str, full_name: str, number: int, question: str) -> None:
     """Answer a question from the repository's index and leave the answer as a draft. Never raises."""
     from ..db import session_factory

@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import AgentDraft, AgentRun, AuditEvent, DriftAlert, Investigation, LLMCallEvent, Repository
-from . import agent_controls
+from . import agent_controls, job_queue
 from .automations import DRIFT, WATCH, _finish, _seen, _skip, _submit, _who, rule_for, used_today
 
 log = logging.getLogger("repolens.automations")
@@ -31,6 +31,7 @@ def after_index(org_id: str) -> None:
     _submit(on_index, org_id)
 
 
+@job_queue.task("automation", recover=False)
 def on_index(org_id: str) -> None:
     from ..db import session_factory
 

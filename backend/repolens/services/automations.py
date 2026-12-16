@@ -17,9 +17,7 @@ every start is written to the audit log. Which model wrote what is kept on the r
 
 import logging
 import re
-import threading
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
@@ -38,13 +36,12 @@ from ..models import (
     User,
 )
 from ..security import redact_stored
-from . import agent_controls, ci_logs
+from . import agent_controls, ci_logs, job_queue
 from .access import scope_for_user_id
 from .github import GitHubError
 from .investigations import create_investigation, submit
 
 log = logging.getLogger("repolens.automations")
-_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="automation")
 
 CI = "ci_failure"
 PR = "pr_review"
@@ -201,10 +198,7 @@ def _repos(db: Session, payload: dict) -> list[Repository]:
 
 
 def _submit(fn, *args) -> None:  # type: ignore[no-untyped-def]
-    if get_settings().run_jobs_inline:
-        fn(*args)
-    else:
-        _pool.submit(fn, *args)
+    job_queue.submit(fn, *args, key=f"{fn.__name__}:{args[0]}")
 
 
 def ci_key(wr: dict) -> str:
@@ -291,6 +285,9 @@ def on_workflow_run(db: Session, payload: dict) -> dict:
     return {"automation": started}
 
 
+# Not run again after a worker stops part way: a review or a comment may already be on GitHub. The run is marked
+# stopped by agent_controls.reap_stuck instead.
+@job_queue.task("automation", recover=False)
 def work(agent_run_id: str, full_name: str, gh_run_id: int, room: int) -> None:
     """Read the failed jobs of one run and start the investigations. Never raises: the record says what happened."""
     from ..api.github import make_client  # imported here: the api package imports this one
@@ -357,10 +354,8 @@ def _again(db: Session, run: AgentRun, e: Exception, fn, args: tuple) -> bool:  
     db.commit()
     if get_settings().run_jobs_inline or wait <= 0:
         fn(*args)
-    else:
-        timer = threading.Timer(wait, lambda: _pool.submit(fn, *args))
-        timer.daemon = True  # a wait must not keep the server from stopping
-        timer.start()
+    else:  # kept in the jobs table, so the retry survives a restart
+        job_queue.submit(fn, *args, delay=wait, key=f"agent-run:{run.id}")
     return True
 
 
@@ -593,6 +588,7 @@ def hunks(patch: str) -> list[tuple[int, int]]:
     return out
 
 
+@job_queue.task("automation", recover=False)
 def work_pr(agent_run_id: str, full_name: str, number: int) -> None:
     """Read a pull request's changed files and have the specialists review them. Never raises."""
     from ..api.github import make_client

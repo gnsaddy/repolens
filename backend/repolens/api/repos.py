@@ -1,6 +1,5 @@
 import logging
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,7 +12,7 @@ from ..deps import Principal, current_principal
 from ..models import Change, CodeChunk, Document, IndexRun, RepoAccess, Repository, User
 from ..schemas import AccessIn, RepoCreate, RepoOut, StorageCleanup
 from ..security import redact_stored
-from ..services import agent_triggers, checkouts, gitops, golden, groups, index_jobs, repo_links, retrieval
+from ..services import agent_triggers, checkouts, gitops, golden, groups, index_jobs, job_queue, repo_links, retrieval
 from ..services.access import scope_for
 from ..services.indexer import clone_auth_for, index_repository
 from ..services.links import has_embedded_credentials
@@ -22,7 +21,6 @@ from ..services.policy import authorize
 from ..telemetry import INDEX_RUNS, INDEX_SECONDS
 
 router = APIRouter(prefix="/api", tags=["repositories"])
-_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="index")
 
 
 def _get_repo(db: Session, p: Principal, repo_id: str) -> Repository:
@@ -49,6 +47,7 @@ def _with_errors(db: Session, repos: list[Repository]) -> list[Repository]:
     return repos
 
 
+@job_queue.task("index")
 def _run_index(repo_id: str) -> None:
     started = time.monotonic()
     db = session_factory()()
@@ -62,7 +61,7 @@ def _run_index(repo_id: str) -> None:
     INDEX_SECONDS.observe(time.monotonic() - started)
     s = get_settings()
     if not s.run_jobs_inline:  # a failure that can pass by itself (a timeout) is tried again after a wait
-        index_jobs.after_run(repo_id, status, error, schedule_index, s.index_retry_delays)
+        index_jobs.after_run(repo_id, status, error, schedule_index, s.index_retry_delays, _Later)
     if status == "completed" and org_id:  # a new dependency between repositories is noticed when the index finishes
         try:
             repo_links.after_index(org_id)
@@ -81,10 +80,22 @@ def _run_index(repo_id: str) -> None:
 
 
 def schedule_index(repo_id: str) -> None:
-    if get_settings().run_jobs_inline:
-        _run_index(repo_id)
-    else:
-        _pool.submit(_run_index, repo_id)
+    job_queue.submit(_run_index, repo_id, key=f"index:{repo_id}")
+
+
+@job_queue.task("index")
+def _retry_index(repo_id: str) -> None:
+    index_jobs._again(repo_id, schedule_index)
+
+
+class _Later:
+    """A retry after a wait, kept in the jobs table (it used to be a timer in memory, lost on a restart)."""
+
+    def __init__(self, wait: float, fn: object, args: tuple = ()) -> None:
+        self.wait, self.repo_id, self.daemon = wait, args[0], True
+
+    def start(self) -> None:
+        job_queue.submit(_retry_index, self.repo_id, delay=self.wait, key=f"index:{self.repo_id}")
 
 
 def _validate_local(path: str) -> str:
