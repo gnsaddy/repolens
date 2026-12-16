@@ -203,7 +203,8 @@ async def _merge_watcher(seconds: float) -> None:
 
 
 async def _investigation_reaper(seconds: float = 60.0) -> None:
-    """Fail investigations left 'running' by a restart or a hung call, so they never spin forever."""
+    """Fail investigations left 'running' by a hung call, or queued by an older version and lost in its restart, so
+    they never spin forever. Work still in the jobs table survives a restart and is left alone."""
     from .db import session_factory
     from .services import agent_controls
     from .services import investigations as inv_svc
@@ -263,9 +264,17 @@ async def lifespan(app: FastAPI):
     if s.checkout_ttl_days > 0 and s.background_loops:
         register_job("checkout-cleanup", 6 * 3600, 600)
         tasks.append(asyncio.create_task(_checkout_janitor()))
+    workers = None
+    if s.job_workers and not s.run_jobs_inline:  # background work waits in the jobs table; these threads run it
+        from .services.job_queue import Workers
+
+        workers = Workers()
+        workers.start()
     yield
     for t in tasks:
         t.cancel()
+    if workers is not None:
+        workers.stop()
 
 
 def create_app() -> FastAPI:

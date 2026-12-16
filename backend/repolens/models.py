@@ -1101,3 +1101,24 @@ class WebhookDelivery(Base):
     outcome: Mapped[str] = mapped_column(String(20), default="ok")  # ok | ignored | rejected | error
     note: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+
+
+class Job(Base):
+    """A piece of background work waiting for, or held by, a worker. Kept in the database so a restart, a crash or a
+    second API pod never loses it: a worker takes a job by setting its lease, and a job whose lease ran out (the worker
+    died) is taken again by the next free worker."""
+
+    __tablename__ = "jobs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    task: Mapped[str] = mapped_column(String(100))
+    queue: Mapped[str] = mapped_column(String(40), index=True)
+    args: Mapped[list] = mapped_column(JSON, default=list)
+    key: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True)  # e.g. investigation:<id>
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)  # queued | running | failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    locked_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

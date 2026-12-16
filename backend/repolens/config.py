@@ -122,6 +122,11 @@ class Settings(BaseSettings):
     max_investigation_loops: int = 2
     run_jobs_inline: bool = False  # tests: run background jobs synchronously
     background_loops: bool = True  # tests turn this off (the loops share the test connection)
+    # Background work is kept in the database (the jobs table). Each API process runs workers that take it; set
+    # REPOLENS_JOB_WORKERS=false on a process that should only serve requests (another process then runs the work).
+    job_workers: bool = True
+    job_poll_seconds: float = 1.0  # how often an idle worker looks for new work (work queued here wakes it at once)
+    job_lease_seconds: float = 300.0  # a job whose worker stops renewing it for this long is taken by another worker
     # Telemetry
     otlp_endpoint: str = ""
     service_name: str = "repolens-api"

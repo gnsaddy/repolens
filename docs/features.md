@@ -303,7 +303,7 @@ When an investigation finishes it publishes a short digest (problem, root cause,
 
 ## Investigation reliability
 
-- A run stops after `REPOLENS_INVESTIGATION_TIMEOUT_S` (300 s by default) and is marked failed with the reason. Runs left "running" by a restart are failed by a startup sweep. A failed investigation shows why and has **Run again**.
+- A run stops after `REPOLENS_INVESTIGATION_TIMEOUT_S` (300 s by default) and is marked failed with the reason. A run queued or running when the server restarts carries on after it (the work waits in the database); only a run left by a version that kept its queue in memory is failed by the startup sweep. A failed investigation shows why and has **Run again**.
 - Errors such as `KeyError: 'name'`, `'NoneType' object has no attribute`, `IndexError` and divide-by-zero are read against the retrieved code: the report names the line that raises it and the code that builds the value without it, with no model needed.
 - Publishing to Jira asks for the issue key (taken from the title when present) and says when publishing is switched off.
 

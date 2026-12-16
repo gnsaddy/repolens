@@ -185,9 +185,9 @@ before now fail. It never calls the model; `auto_quality_checks=false` turns it 
 changes the confidence or the ranking.
 
 ## Investigation lifecycle
-`services/investigations.py`. Runs execute in a thread pool. A run is stopped when it exceeds
-`REPOLENS_INVESTIGATION_TIMEOUT_S` (checked between workflow steps) and marked failed; a background sweep in `main.py` also
-fails runs left unfinished by a restart (the queue is in memory) or a hung call, and `POST /investigations/{id}/rerun` starts a
+`services/investigations.py`. Runs are queued in the `jobs` table (see Background work below). A run is stopped when it
+exceeds `REPOLENS_INVESTIGATION_TIMEOUT_S` (checked between workflow steps) and marked failed; a background sweep in
+`main.py` also fails a hung run, and on start a run that has no job left (queued by a version that kept work in memory), and `POST /investigations/{id}/rerun` starts a
 failed one again. `services/cause_hints.py` reads KeyError, None/undefined attribute, IndexError and ZeroDivisionError
 messages against the retrieved code to name the exact lines and the producer that lacks the value, with no model; when a model
 is connected the finding is added to its prompt. `services/jira_analysis.py` distils a ticket's description and comments
@@ -492,8 +492,16 @@ second (a million chunks in under four minutes); a model behind an HTTP API is l
 every chunk into Python, so use PostgreSQL beyond a few tens of thousands of chunks.
 
 ## Scaling notes
-Background jobs run in-process thread pools. A restart mid-index leaves a repository in `indexing` (re-index to recover);
-unfinished investigations are failed by the startup sweep and can be run again. For multiple API replicas move to a
-queue/worker (the job entry points `index_repository` / `run_investigation` are already session-scoped functions), put a gateway
-rate limit in front of sign-in, and use RWX storage for clones. Move the answer memory to a shared cache only if several
+Background work (indexing, pull request and wiki syncs, investigations, automatic agent runs) is kept in the `jobs` table
+(`services/job_queue.py`, migration 0045), not in thread pools. Each API process starts worker threads (4 for
+investigations, 2 for indexing and syncs, 2 for agent runs, the sizes of the old pools) that take one row at a time: on
+PostgreSQL with `SELECT ... FOR UPDATE SKIP LOCKED`, and on any database with a compare-and-set update, so two workers or
+two replicas never run the same job. A worker renews the lease of its running jobs (`REPOLENS_JOB_LEASE_SECONDS`, 300);
+when a worker dies, its jobs are taken again once the lease runs out, if the task is safe to run twice (indexing, syncs,
+investigations, which start again from scratch). Agent runs that may already have written to GitHub are not run twice:
+the job is marked failed and the run is marked stopped by the usual sweep. A job given up three times stays failed, and
+failed jobs are dropped after a week. Retries after a wait (an index or a GitHub call) are jobs with a later `run_after`.
+Set `REPOLENS_JOB_WORKERS=false` on a process that should only serve requests. Tests run the work inline
+(`REPOLENS_RUN_JOBS_INLINE`). For multiple API replicas, also put a gateway rate limit in front of sign-in and use RWX
+storage for clones (an index job may run on any replica). Move the answer memory to a shared cache only if several
 servers need one very hot cache; its lookup functions are isolated in `services/answer_memory.py`.
