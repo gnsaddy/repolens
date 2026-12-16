@@ -77,7 +77,8 @@ def ci(client, auth, monkeypatch):
             return httpx.Response(200, json={"login": "bot"})
         numbers = state.get("pr_numbers", (7,))
         if p in {f"/repos/acme/shop/pulls/{n}" for n in numbers}:
-            pull = {"title": "Fix the user lookup", "head": {"sha": "abc123def4567890"}, "base": {"ref": "main"}}
+            head = state.get("head", "abc123def4567890")  # a test can move the pull request to a new commit
+            pull = {"title": "Fix the user lookup", "head": {"sha": head}, "base": {"ref": "main"}}
             if "changed_files" in state:
                 pull["changed_files"] = state["changed_files"]
             return httpx.Response(200, json=pull)
