@@ -203,6 +203,16 @@ Wiki > Sources connects more than documents. **Jira tickets** (a JQL query; uses
 
 Investigations > **From a CI log**: upload or paste a JUnit XML report, pytest, Jest or Go test output, or any log with stack traces. The time stamp GitHub Actions puts before every line of a downloaded job log is removed first, here and when the agent reads a log. The failures are listed (duplicates merged, with their file and line), you choose up to ten, and each becomes its own investigation. Secrets in the log are redacted before storing or sending to a model, XML with a DOCTYPE is rejected, and logs over 2 MB are refused. The server parses the log again when you start, so the browser cannot inject a different query.
 
+## Risk of each agent action
+
+Each action the agent takes is scored from 0 to 100 on three things: how **sensitive** the files it reads or changes are (files that hold secrets, then AI agent setup and CI pipelines, then auth, payments and migrations, then configuration), its **blast radius** (whether it reaches people outside RepoLens, how many files it changes, how much code depends on them, whether the repository is public, how many people it mentions) and how hard it is to **undo**. Then it is:
+
+* **Allowed:** reading code, and notes that stay inside RepoLens and score below 40.
+* **Sent for approval:** anything that reaches outside RepoLens, or scores 40 or more. A pull request comment waits in the Agent inbox for an admin. A fix waits for a person, and for an admin when it scores 60 or more or touches very sensitive files.
+* **Blocked:** text that looks like it holds a secret, a change to a file that holds secrets, opening such a file while an investigation looks further, or a score of 85 or more. A blocked comment or fix cannot be carried out by anyone; the message says why.
+
+The Inbox and each fix show the score, the decision and the reasons. Each decision is in the audit log.
+
 ## Automations: investigate a failed CI run by itself
 
 **The page is split into tabs.** **Inbox** (opens first, with the number waiting), **Pull requests**, **CI failures**, **Wiki pages** (stale pages and the nightly watch) and **Limits and GitHub** (pause, token budget, the GitHub connection). A green dot marks a tab with something switched on. Two buttons at the top follow the tab: **How it works** explains it in a card over the page, and **Recent runs** lists what it did lately (all runs on the Inbox and limits tabs; the latest 30 runs of the workspace are kept on the page, so a tab's list is its share of those). A pause or a problem stays in sight above the tabs. The tab and the open runs list are in the address, and the Dashboard's **See why** opens the runs.

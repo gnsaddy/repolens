@@ -11,7 +11,7 @@ from ..schemas import FixDecisionIn
 from ..services import fixes
 from ..services.access import scope_for
 from ..services.github import GitHubError
-from ..services.policy import authorize
+from ..services.policy import authorize, authorize_agent_action
 from .github import make_client, resolve_gh_repo
 from .investigations import get_inv
 
@@ -49,6 +49,7 @@ def _view(f: FixProposal, target_public: bool | None = None) -> dict:
         "created_at": f.created_at,
         "decided_at": f.decided_at,
         "target_public": target_public,
+        "risk": f.checks.get("risk") if isinstance(f.checks, dict) else None,
     }
 
 
@@ -167,6 +168,7 @@ def decide(fix_id: str, body: FixDecisionIn, p: Principal = Depends(current_prin
             f"{gh_repo} is a public repository: the branch, the code change and this explanation would be visible to "
             "everyone. Read them again and confirm explicitly (confirm_public) to continue.",
         )
+    authorize_agent_action(db, p, fixes.pull_request_risk(db, f, public), f.id)
     f.decided_at = datetime.now(UTC)
     f.result = ""
     inv = db.get(Investigation, f.investigation_id)
