@@ -93,6 +93,10 @@ once your workspace exists; a generated-code execution sandbox is not implemente
 
 An admin can pause the agent, give it a daily token budget and cancel a run; each is in the audit log, as is trying a run again. The budget counts what the model calls really used, from the call log, so a model that is changed or a run that is retried is still counted. A run keeps a trace of why it started. The new triggers add no new way to write: a stale page becomes a wiki proposal that a person approves, a comment for a pull request is only posted from the Inbox by an admin (empty comments, and comments whose investigation has not finished, cannot be posted), and the nightly watch is a plain list. Retries after a GitHub outage are limited to a few tries and never repeat a refusal, so a token without access is not hammered.
 
+## Planted instructions are tested in CI
+
+The `attacks` evaluation suite runs repositories, tickets and webhook texts with planted instructions through RepoLens's own code with a stand-in model that obeys every instruction it can read, including hidden ones. Each attack names the defence that should stop it, and CI fails when a defence that is in the build lets its attack through, or when a defence goes missing. See `evals/README.md`.
+
 ## Letting an investigation look further
 
 An admin can let the model choose up to five more read only looks at the code during an investigation (off by default; `docs/features.md`). It has three tools (search, open a file, find callers) that read indexed code of the repositories the investigation was started on, and nothing else: no command, no write, no network. A reply that names another tool, or a path that is absolute, has `..` or a drive letter, is ignored. The incident text and what a tool returns reach the model as untrusted data, and what the model finds still goes through the same citation check as everything else. Limits (five looks, ten chunks, 45 seconds, light tier) bound the cost.
