@@ -9,6 +9,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from ...models import Document, WikiSource
 from ...security import redact_stored
+from .. import hidden_text
 from . import ConnectorError, FetchResult
 
 
@@ -62,6 +63,7 @@ def sync_documents(db: Session, source: WikiSource, result: FetchResult) -> dict
         "unchanged": 0,
         "removed": 0,
         "secrets_redacted": 0,
+        "hidden_text_neutralised": 0,
         "truncated": result.truncated,
     }
     fetched = {d.external_id for d in result.docs}
@@ -77,6 +79,8 @@ def sync_documents(db: Session, source: WikiSource, result: FetchResult) -> dict
     for item in result.docs:
         content, red = redact_stored(item.markdown)
         stats["secrets_redacted"] += red
+        content, hid = hidden_text.for_storage(content)
+        stats["hidden_text_neutralised"] += hid
         h = sha(content)
         row = existing.get(item.external_id)
         if row is None:

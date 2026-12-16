@@ -460,6 +460,7 @@ confidence with confirmed/rejected reviews (bands, Brier, ECE, pool-adjacent-vio
 `GET /api/dashboard/calibration`. `tests/test_injection.py` is a red-team suite: hostile text in documents and code must stay on the
 data side of every prompt, planted secrets must not reach a prompt, a model that obeyed the attacker cannot edit build or deploy files,
 add command execution or network calls to a fix, or flood a report, and the frontend has a guard test against raw-HTML rendering.
+`services/hidden_text.py` replaces hidden content with visible markers before it is stored or sent: invisible and bidirectional-control characters, Unicode tag characters, and comments, invisible elements and base64 that read like instructions to an AI tool (`neutralise`, `for_storage`). `LLMClient.complete` runs it on every prompt before secret masking; the indexer, the document connectors, the wiki importer and the pull request reader run it on what they keep.
 
 ## Evaluation suites, feedback and server metrics
 `repolens/evals/suites/` scores the daily-use paths against fixed data: `docs` indexes a 24-page corpus into a throwaway database
