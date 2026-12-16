@@ -42,7 +42,7 @@ from .api import (
     webhooks,
     wiki,
 )
-from .config import get_settings
+from .config import get_settings, secret_problems
 from .db import create_all, get_engine
 from .middleware import EdgeGuard
 from .services.search_models import SearchModelError
@@ -233,8 +233,12 @@ async def _investigation_reaper(seconds: float = 60.0) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()
-    if s.env != "dev" and (s.jwt_secret.startswith("dev-insecure") or len(s.jwt_secret) < 32):
-        raise RuntimeError("REPOLENS_JWT_SECRET must be set outside dev, and be at least 32 characters")
+    if s.env != "dev" and (problems := secret_problems(s)):
+        raise RuntimeError(
+            "RepoLens will not start in production with these settings: "
+            + "; ".join(problems)
+            + ". For a laptop, set REPOLENS_ENV=dev instead."
+        )
     if s.env == "dev":  # other environments run `alembic upgrade head` (see Dockerfile entrypoint)
         create_all()
     from .services import sysmetrics

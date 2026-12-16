@@ -12,7 +12,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 REPOLENS_REPOS_DIR=/data/repos
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends git ca-certificates tini \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home --home-dir /home/app app \
-    && mkdir -p /data/repos && chown -R app /data \
+    && mkdir -p /data/repos /data/secrets && chown -R app /data && chmod 700 /data/secrets \
     && git config --system --add safe.directory '*'
 COPY --from=build /install /usr/local
 WORKDIR /app

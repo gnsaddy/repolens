@@ -4,8 +4,9 @@
 #   docker compose -f docker-compose.release.yml up -d      ->  http://localhost:8080
 #
 # REPOLENS_VERSION picks the release (default below); a `.env` next to this file is read if there is one (see .env.example).
-# Out of the box this is the development mode (no secrets to set, API docs on :8000/docs). For anything shared set
-# REPOLENS_ENV=prod and the secrets from .env.example first.
+# Out of the box this runs in production mode with nothing to set: the sign-in secret and the encryption key are
+# generated on first start into the `secrets` volume (back it up). The API answers on this machine only (127.0.0.1:8000);
+# everyone else uses the web app on :8080. To set your own secrets, put them in .env (see .env.example).
 x-logging: &logging
   driver: json-file
   options: { max-size: "10m", max-file: "5" }
@@ -31,14 +32,16 @@ services:
     env_file: [{ path: .env, required: false }]
     extra_hosts: ["host.docker.internal:host-gateway"]   # a model server on this machine (Linux needs this line)
     environment:
-      REPOLENS_ENV: ${REPOLENS_ENV:-dev}
+      REPOLENS_ENV: ${REPOLENS_ENV:-prod}
+      REPOLENS_SECRETS_FILE: /data/secrets/repolens.env   # secrets not set in .env are generated here on first start
       REPOLENS_DATABASE_URL: postgresql+psycopg://repolens:${POSTGRES_PASSWORD:-repolens}@db:5432/repolens
     volumes:
       - repos:/data/repos
+      - secrets:/data/secrets   # back this volume up: encrypted connection secrets need its key
       - ${REPOLENS_LOCAL_REPOS:-./data/local-repos}:/mnt/repos:ro   # mount local git repos here
     depends_on:
       db: { condition: service_healthy }
-    ports: ["${API_PORT:-8000}:8000"]
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]   # this machine only; others use the web app, which proxies /api
     restart: unless-stopped
 
   web:
@@ -53,3 +56,4 @@ services:
 volumes:
   pgdata:
   repos:
+  secrets:
