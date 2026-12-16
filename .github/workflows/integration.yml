@@ -1,0 +1,80 @@
+name: integration
+# Tests against real services (backend/tests/integration, docs/integration-tests.md). They never run on a pull request:
+# start them by hand (Actions, integration, Run workflow) or let the weekly run do it. A service whose settings are not
+# set in the repository is skipped, so a fork without them gets a green run that says what it skipped.
+on:
+  workflow_dispatch:
+  schedule: [{ cron: "0 3 * * 1" }]
+
+permissions: { contents: read }
+
+jobs:
+  services:
+    name: GitHub and Jira sandboxes
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    env:
+      REPOLENS_IT: "1"
+      REPOLENS_IT_GITHUB_TOKEN: ${{ secrets.REPOLENS_IT_GITHUB_TOKEN }}
+      REPOLENS_IT_GITHUB_REPO: ${{ vars.REPOLENS_IT_GITHUB_REPO }}
+      REPOLENS_IT_GITHUB_WRITE: ${{ vars.REPOLENS_IT_GITHUB_WRITE }}
+      REPOLENS_IT_JIRA_URL: ${{ vars.REPOLENS_IT_JIRA_URL }}
+      REPOLENS_IT_JIRA_DEPLOYMENT: ${{ vars.REPOLENS_IT_JIRA_DEPLOYMENT }}
+      REPOLENS_IT_JIRA_EMAIL: ${{ vars.REPOLENS_IT_JIRA_EMAIL }}
+      REPOLENS_IT_JIRA_ISSUE: ${{ vars.REPOLENS_IT_JIRA_ISSUE }}
+      REPOLENS_IT_JIRA_TOKEN: ${{ secrets.REPOLENS_IT_JIRA_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/pyproject.toml }
+      - run: pip install -e ".[dev]"
+      - run: pytest -rs tests/integration/test_github_live.py tests/integration/test_jira_live.py
+
+  kind:
+    name: Kubernetes manifests in a kind cluster
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the images
+        run: |
+          docker build -t ghcr.io/gnsaddy/repolens-api:it backend
+          docker build -t ghcr.io/gnsaddy/repolens-web:it frontend
+      - uses: helm/kind-action@v1.12.0
+        with: { cluster_name: repolens }
+      - name: Load the images into the cluster
+        run: |
+          kind load docker-image ghcr.io/gnsaddy/repolens-api:it --name repolens
+          kind load docker-image ghcr.io/gnsaddy/repolens-web:it --name repolens
+      - name: Install RepoLens with throwaway secrets
+        run: |
+          kubectl apply -f deploy/k8s/namespace.yaml
+          pg=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))")
+          kubectl -n repolens create secret generic repolens-secrets \
+            --from-literal=REPOLENS_JWT_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" \
+            --from-literal=REPOLENS_SECRET_KEY="$(python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
+            --from-literal=REPOLENS_DATABASE_URL="postgresql+psycopg://repolens:${pg}@postgres:5432/repolens" \
+            --from-literal=REPOLENS_LLM_API_KEY="" \
+            --from-literal=POSTGRES_PASSWORD="${pg}"
+          kubectl apply -k deploy/overlays/kind
+          kubectl -n repolens rollout status statefulset/postgres --timeout=300s
+          kubectl -n repolens rollout status deployment/api --timeout=600s
+          kubectl -n repolens rollout status deployment/web --timeout=300s
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/pyproject.toml }
+      - name: Run the tests against the cluster
+        working-directory: backend
+        env:
+          REPOLENS_IT: "1"
+          REPOLENS_IT_BASE_URL: http://127.0.0.1:8080
+          REPOLENS_IT_GIT_URL: ${{ vars.REPOLENS_IT_GIT_URL || 'https://github.com/octocat/Hello-World.git' }}
+        run: |
+          pip install -e ".[dev]"
+          kubectl -n repolens port-forward svc/web 8080:80 > /tmp/port-forward.log 2>&1 &
+          for i in $(seq 30); do curl -fs http://127.0.0.1:8080/healthz && break; sleep 2; done
+          pytest -rs tests/integration/test_deployed_live.py
+      - name: What the cluster looked like
+        if: failure()
+        run: |
+          kubectl -n repolens get pods -o wide
+          kubectl -n repolens describe pods | tail -n 80
+          kubectl -n repolens logs deployment/api --tail=200 || true

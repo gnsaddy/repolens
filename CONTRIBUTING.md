@@ -12,6 +12,8 @@ make eval         # if you touched retrieval, memory or routing: scores must not
 ```
 Backend: `ruff check . && ruff format .` (run on the whole folder), `mypy repolens`, `pytest`. Frontend: `npm test`, `npx tsc --noEmit`.
 
+If you changed how RepoLens talks to GitHub, Jira or Kubernetes, also run the tests against real services in a sandbox: they are off by default, and [docs/integration-tests.md](docs/integration-tests.md) says how to turn them on.
+
 ## What a good change includes
 * Tests that fail without the change (`backend/tests`, `frontend/src/test`).
 * Docs: behaviour goes in `docs/features.md`, design in `docs/architecture.md`, anything affecting trust in `SECURITY.md`.
