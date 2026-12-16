@@ -1,5 +1,6 @@
 """The deployment files (Kubernetes, Argo CD, HTTPS) are code too: they must parse and agree with each other."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -131,3 +132,44 @@ def test_the_release_compose_file_runs_the_published_images_of_this_version():
     assert (
         c["web"]["ports"] == ["${WEB_PORT:-8080}:8080"] and c["web"]["environment"]["API_UPSTREAM"] == "http://api:8000"
     )
+
+
+def _nginx_locations(conf: str) -> list[tuple[str, str]]:
+    """Each `location` block of the web container's nginx.conf as (path, body), braces matched."""
+    out = []
+    for m in re.finditer(r"location\s+([^{]+)\{", conf):
+        depth, i = 1, m.end()
+        while depth:
+            depth += {"{": 1, "}": -1}.get(conf[i], 0)
+            i += 1
+        out.append((m.group(1).strip(), conf[m.end() : i - 1]))
+    return out
+
+
+def test_every_page_the_web_container_serves_keeps_the_security_headers():
+    # nginx drops all of the server block's add_header lines inside a location that has its own add_header, so a
+    # Cache-Control on the app's pages used to remove the Content-Security-Policy that guards the sign-in token.
+    web = ROOT / "frontend"
+    conf = (web / "nginx.conf").read_text()
+    snippet = (web / "security-headers.conf").read_text()
+    include = "include /etc/nginx/snippets/security-headers.conf;"
+    for header in (
+        "Content-Security-Policy",
+        "X-Frame-Options",
+        "X-Content-Type-Options",
+        "Referrer-Policy",
+        "Strict-Transport-Security",
+        "Permissions-Policy",
+    ):
+        assert f"add_header {header} " in snippet and snippet.count(f"add_header {header} ") == 1, header
+        assert header not in conf, header  # one copy, in the snippet, so the two can't drift apart
+    assert "script-src 'self'" in snippet and "frame-ancestors 'none'" in snippet
+    server_level = re.sub(r"location\s+[^{]+\{[^}]*\}", "", conf)
+    assert include in server_level  # proxied API answers and /healthz inherit it
+    locations = _nginx_locations(conf)
+    assert {p for p, _ in locations} >= {"/", "/assets/", "/api/"}
+    for path, body in locations:
+        if "add_header" in body:
+            assert include in body, f"location {path} adds a header, so it must include the security headers again"
+    dockerfile = (web / "Dockerfile").read_text()
+    assert "COPY security-headers.conf /etc/nginx/snippets/security-headers.conf" in dockerfile

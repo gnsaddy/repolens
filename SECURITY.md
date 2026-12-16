@@ -60,7 +60,8 @@ Controls implemented (see `docs/architecture.md` for the threat model summary):
   ignored. Kubernetes sets 2 (ingress + web).
 - Server limits: uvicorn drops idle keep-alive connections after 10 s, caps concurrent requests at 200 and limits header size; nginx
   drops slow headers/bodies (15 s / 30 s), caps bodies at 33 MB, hides its version, and sends a strict Content-Security-Policy
-  (scripts only from the app itself, no plugins, no framing, forms and base URI locked), HSTS and a permissions policy.
+  (scripts only from the app itself, no plugins, no framing, forms and base URI locked), HSTS and a permissions policy. These headers are in `frontend/security-headers.conf`, included in the server block and in every
+  `location` that adds a header of its own (nginx otherwise drops them there); `tests/test_deploy_manifests.py` checks it.
 - Passwords: at least 8 characters, at most 72 bytes, not on a list of common passwords, not just repeated characters, and not
   containing the e-mail name; enforced on registration, user creation and password change. Failed sign-ins for a known account are
   written to the audit log (never the password). In production the signing secret must be at least 32 characters.
