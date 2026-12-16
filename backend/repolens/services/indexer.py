@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import Change, CodeChunk, Document, IndexRun, Repository
 from ..security import redact_stored
-from . import embedding_state, gitops, inventory, routes, search_models, usage
+from . import embedding_state, gitops, hidden_text, inventory, routes, search_models, usage
 from .embeddings import Embedder
 from .graph import build_repo_graph
 from .links import web_base
@@ -224,12 +224,16 @@ def _sync_chunks(
     keep: set[str] = set()
     pending: list[CodeChunk] = []
     n_files = 0
+    hidden_in: set[str] = set()
     for f, text in files:
         n_files += 1
         lang = detect_language(f)
         for pc in [*parse_file(f, text), *routes.chunks(f, text), *inventory.chunks(f, text)]:
             pc.content, red = redact_stored(pc.content)
             run.secrets_redacted += red
+            pc.content, hid = hidden_text.for_storage(pc.content)
+            if hid:
+                hidden_in.add(f)
             h = _hash(f"{pc.parent}|{pc.symbol}|{pc.content}")
             bucket = by_key.get((f, pc.symbol, h))
             if bucket:
@@ -275,6 +279,14 @@ def _sync_chunks(
             latency_ms=u.get("latency_ms", 0),
             usage_source=u.get("usage_source", "local"),
         )
+    if hidden_in:
+        log.warning(
+            "%s: hidden text (invisible characters, or comments or encoded text that read like instructions to an AI)"
+            " was replaced with markers in %d file(s): %s",
+            repo.name,
+            len(hidden_in),
+            ", ".join(sorted(hidden_in)[:20]),
+        )
     stale = [c.id for c in existing if c.id not in keep]
     for i in range(0, len(stale), 500):
         db.execute(delete(CodeChunk).where(CodeChunk.id.in_(stale[i : i + 500])))
@@ -284,6 +296,7 @@ def _sync_chunks(
 
 def _safe_diff(path: str, sha: str, run: IndexRun | None) -> str:
     text, n = redact_stored(gitops.diff_excerpt(path, sha))
+    text, _ = hidden_text.for_storage(text)
     if run is not None:
         run.secrets_redacted += n
     return text
@@ -313,7 +326,7 @@ def _index_commits(
                 parent_sha=c.parent,
                 author=c.author,
                 committed_at=c.committed_at,
-                message=redact_stored(c.message)[0],
+                message=hidden_text.for_storage(redact_stored(c.message)[0])[0],
                 files=c.files,
                 diff_excerpt=_safe_diff(path, c.sha, run),
             )

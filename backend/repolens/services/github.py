@@ -8,6 +8,7 @@ import httpx
 
 from ..config import get_settings
 from ..security import redact_stored
+from . import hidden_text
 
 
 class GitHubError(Exception):
@@ -321,7 +322,7 @@ def normalize_pull(p: dict, files: list[dict], commits: list[dict], comments: li
     return {
         "number": p["number"],
         "title": (p.get("title") or "")[:500],
-        "body": redact_stored((p.get("body") or "")[:20000])[0],
+        "body": hidden_text.for_storage(redact_stored((p.get("body") or "")[:20000])[0])[0],
         "state": state,
         "author": (p.get("user") or {}).get("login", ""),
         "base_ref": (p.get("base") or {}).get("ref", ""),
@@ -337,7 +338,7 @@ def normalize_pull(p: dict, files: list[dict], commits: list[dict], comments: li
         "comments": [
             {
                 "author": (c.get("user") or {}).get("login", ""),
-                "body": redact_stored((c.get("body") or "")[:600])[0],
+                "body": hidden_text.for_storage(redact_stored((c.get("body") or "")[:600])[0])[0],
                 "path": c.get("path", ""),
             }
             for c in comments
