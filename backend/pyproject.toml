@@ -10,7 +10,7 @@ dependencies = [
   "tree-sitter-go", "tree-sitter-java",
   "opentelemetry-api", "opentelemetry-sdk", "opentelemetry-instrumentation-fastapi",
   "opentelemetry-exporter-otlp-proto-http", "prometheus-client", "python-multipart",
-  "pypdf>=6.21,<7",  # text of PDF files that have selectable text; pure Python, no OCR
+  "pypdf>=7.2,<8",  # text of PDF files that have selectable text; pure Python, no OCR
 ]
 
 [project.optional-dependencies]
