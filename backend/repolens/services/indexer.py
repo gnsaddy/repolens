@@ -112,15 +112,33 @@ def embed_text(c) -> str:
     return f"{head}\n{c.content}"[:6000]
 
 
+class UnreadableFiles(gitops.GitError):
+    """Files that should have been indexed could not be read (in a blob-less clone: their contents could not be
+    downloaded). The index fails instead of finishing as ready with those files, or all of them, missing."""
+
+
 def _git_files(path: str, sha: str, max_bytes: int) -> Iterator[tuple[str, str]]:
-    for f in gitops.list_files(path, sha):
+    unreadable: list[tuple[str, str]] = []
+    total = 0
+    for f in gitops.list_blobs(path, sha):
+        if not should_index(f, 0, max_bytes):  # never read (in a blob-less clone: download) a file that is skipped
+            continue
+        total += 1
         try:
             raw = gitops.read_file(path, sha, f)
-        except gitops.GitError:
+        except gitops.GitError as e:
+            unreadable.append((f, str(e).strip().splitlines()[-1] if str(e).strip() else "git show failed"))
             continue
         if not should_index(f, len(raw), max_bytes) or b"\x00" in raw[:4096]:
             continue
         yield f, raw.decode("utf-8", errors="replace")
+    if unreadable:
+        first, why = unreadable[0]
+        raise UnreadableFiles(
+            f"could not read {len(unreadable)} of {total} files from git (first: {first}: {why}). "
+            "The file contents could not be fetched from the remote; check the connection and its access, "
+            "then index again."
+        )
 
 
 def _flag_doc_drift(db: Session, repo: Repository, path: str, prev: str, new: str) -> None:
@@ -139,7 +157,7 @@ def _prefetch(db: Session, repo: Repository, path: str, sha: str, max_bytes: int
     try:
         n = gitops.prefetch_blobs(path, sha, lambda f: should_index(f, 0, max_bytes), _clone_auth(db, repo))
         log.info("prefetched %d file contents for %s", n, repo.name)
-    except gitops.GitError as e:  # lazy per-file fetching still works, just slower
+    except gitops.GitError as e:  # reading each file fetches it lazily, slower; if that fails too, the index fails
         log.warning("blob prefetch failed for %s: %s", repo.name, e)
 
 

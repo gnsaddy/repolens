@@ -180,3 +180,51 @@ def test_api_branches_create_many_and_storage(client, auth, origin):
     assert cl.status_code == 200 and cl.json()["removed"] == []
     member = register(client, "m@acme.io", "Other")
     assert client.post("/api/repositories/storage/cleanup", headers=member, json={}).status_code in (200, 403)
+
+
+def test_missing_contents_are_found_without_downloading_them_on_any_git(allow_file, origin, tmp_path):
+    # `cat-file --batch-check` with lazy fetching off stops with "could not fetch from promisor remote" on git 2.43
+    # instead of answering "missing"; finding them must not depend on that.
+    dest = tmp_path / "clone"
+    gitops.clone(f"file://{origin}", str(dest), branch="main", filter_spec="blob:none")
+    blob = sh(dest, "git", "rev-parse", "refs/remotes/origin/main:app.py")
+    assert gitops.missing_objects(str(dest), "refs/remotes/origin/main") == {blob}
+    assert gitops.missing_objects(str(dest), "refs/remotes/origin/main") == {blob}  # asking did not fetch it
+    gitops.prefetch_blobs(str(dest), "refs/remotes/origin/main", lambda f: True)
+    assert gitops.missing_objects(str(dest), "refs/remotes/origin/main") == set()
+
+
+def test_a_branch_whose_files_cannot_be_fetched_fails_instead_of_reading_as_ready_and_empty(
+    allow_file, origin, tmp_path, session, monkeypatch
+):
+    # what a remote that refuses to hand out file contents does (a token without access, a proxy, an older server):
+    # the one-request prefetch fails, then so does each lazy read
+    def refuse(*a, **k):
+        raise gitops.GitError("fatal: could not fetch 213a855 from promisor remote")
+
+    monkeypatch.setattr(gitops, "prefetch_blobs", refuse)
+    monkeypatch.setattr(gitops, "read_file", refuse)
+    r = git_repo(session, f"file://{origin}", "proj", "main", str(tmp_path / "clones" / "shared"))
+    run = index_repository(session, r.id)
+    session.refresh(r)
+    assert r.status == "error" and run.status == "failed", (r.status, run.status)
+    assert "could not read 1 of 1 files" in run.error and "app.py" in run.error and "promisor" in run.error
+    assert symbols(session, r) == set() and r.indexed_sha is None
+    monkeypatch.undo()  # the remote works again: the next index finishes with the code in it
+    monkeypatch.setattr(gitops, "_SCHEMES", ("https://", "ssh://", "git@", "file://"))
+    run = index_repository(session, r.id)
+    session.refresh(r)
+    assert r.status == "ready" and "main_only" in symbols(session, r), run.error
+
+
+def test_submodules_and_skipped_files_are_not_read(allow_file, origin, tmp_path, session):
+    (origin / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)  # never indexed, so never downloaded
+    sub = sh(origin, "git", "rev-parse", "HEAD")
+    sh(origin, "git", "update-index", "--add", "--cacheinfo", f"160000,{sub},vendor/lib")  # a submodule entry
+    sh(origin, "git", "add", "logo.png"), sh(origin, "git", "commit", "-q", "-m", "assets")
+    r = git_repo(session, f"file://{origin}", "proj", "main", str(tmp_path / "clones" / "s"))
+    run = index_repository(session, r.id)
+    session.refresh(r)
+    assert r.status == "ready", run.error
+    assert "main_only" in symbols(session, r) and r.file_count == 1
+    assert gitops.list_blobs(str(tmp_path / "clones" / "s"), "refs/remotes/origin/main") == ["app.py", "logo.png"]

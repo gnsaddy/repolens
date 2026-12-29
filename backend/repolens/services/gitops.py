@@ -123,10 +123,8 @@ def prefetch_blobs(path: str, ref: str, wanted, auth_header: str | None = None) 
             oids.append(parts[2])
     if not oids:
         return 0
-    checked = _git(
-        path, "cat-file", "--batch-check", stdin="\n".join(oids) + "\n", env_extra={"GIT_NO_LAZY_FETCH": "1"}
-    )
-    missing = [ln.split()[0] for ln in checked.splitlines() if ln.endswith(" missing")]
+    absent = missing_objects(path, ref)
+    missing = list(dict.fromkeys(o for o in oids if o in absent))
     for i in range(0, len(missing), 2000):
         _git(
             path,
@@ -145,6 +143,24 @@ def prefetch_blobs(path: str, ref: str, wanted, auth_header: str | None = None) 
             auth_header=auth_header,
         )
     return len(missing)
+
+
+def missing_objects(path: str, ref: str) -> set[str]:
+    """Objects of `ref`'s tree that are not in the local object store (a blob-less clone), found without downloading
+    anything. `cat-file --batch-check` with lazy fetching off reports "missing" only on newer git; older versions
+    (2.43, Ubuntu 24.04) stop with "could not fetch ... from promisor remote" instead, so this asks rev-list, which
+    has printed missing objects the same way since git 2.16."""
+    out = _git(
+        path,
+        "rev-list",
+        "--objects",
+        "--no-walk",
+        "--missing=print",
+        ref,
+        timeout=300,
+        env_extra={"GIT_NO_LAZY_FETCH": "1"},
+    )
+    return {ln[1:].split()[0] for ln in out.splitlines() if ln.startswith("?")}
 
 
 def list_remote_branches(url: str, auth_header: str | None = None) -> tuple[list[str], str]:
@@ -211,6 +227,16 @@ def current_branch(path: str) -> str:
 
 def list_files(path: str, ref: str = "HEAD") -> list[str]:
     return [f for f in _git(path, "ls-tree", "-r", "--name-only", ref).splitlines() if f]
+
+
+def list_blobs(path: str, ref: str = "HEAD") -> list[str]:
+    """Paths of the files (blobs) in `ref`, leaving out submodules, which have no content to read."""
+    out = []
+    for row in _git(path, "ls-tree", "-r", "-z", ref, timeout=300).split("\0"):
+        meta, _, name = row.partition("\t")
+        if name and meta.split()[1:2] == ["blob"]:
+            out.append(name)
+    return out
 
 
 def read_file(path: str, ref: str, file: str) -> bytes:
