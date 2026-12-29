@@ -1,7 +1,6 @@
 """Investigation lifecycle: create, run (background), persist, and record memory."""
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -11,13 +10,12 @@ from ..agents.workflow import Ctx, Features, run_workflow
 from ..config import get_settings
 from ..db import session_factory
 from ..models import Hypothesis, Investigation, MemoryEntry
-from . import agent_context, llm_router
+from . import agent_context, job_queue, llm_router
 from .access import repo_ids_in_evidence, scope_for_user_id
 from .embeddings import Embedder
 from .llm import LLMClient
 
 log = logging.getLogger("repolens.investigations")
-_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="rca")
 
 
 def create_investigation(
@@ -44,20 +42,21 @@ def create_investigation(
 
 
 def submit(inv_id: str) -> None:
-    if get_settings().run_jobs_inline:
-        run_investigation(inv_id)
-    else:
-        _pool.submit(run_investigation, inv_id)
+    job_queue.submit(run_investigation, inv_id, key=f"investigation:{inv_id}")
 
 
 def reap_stuck(db: Session, restart: bool = False) -> int:
-    """Mark runs that can no longer finish as failed. After a restart every unfinished run is dead (the work queue
-    lives in memory); while running, a run is stuck once it is well past the time limit (a hung provider call)."""
+    """Mark runs that can no longer finish as failed. After a restart, a run with no job left in the queue is dead
+    (it was queued by an older version that kept work in memory); a run whose job is still queued or held survives the
+    restart and goes on. While running, a run is stuck once it is well past the time limit (a hung provider call)."""
     limit = get_settings().investigation_timeout_s
     grace = 120 if restart else max(limit * 2, 600)
     cutoff = datetime.now(UTC) - timedelta(seconds=grace if limit else 24 * 3600)
     n = 0
+    queued = job_queue.live_keys(db, "investigation:") if restart else set()
     for inv in db.scalars(select(Investigation).where(Investigation.status.in_(("queued", "running")))):
+        if f"investigation:{inv.id}" in queued:
+            continue
         started = inv.created_at if inv.created_at.tzinfo else inv.created_at.replace(tzinfo=UTC)
         if started < cutoff:
             inv.status = "failed"
@@ -80,12 +79,15 @@ def rerun(db: Session, inv: Investigation) -> None:
     submit(inv.id)
 
 
+@job_queue.task("rca")
 def run_investigation(inv_id: str, features: Features | None = None) -> None:
     db = session_factory()()
     try:
         inv = db.get(Investigation, inv_id)
         if inv is None:
             return
+        if inv.status == "running":  # its worker stopped part way through: start again from scratch
+            inv.timeline = []
         inv.status = "running"
         db.commit()
         started = datetime.now(UTC)

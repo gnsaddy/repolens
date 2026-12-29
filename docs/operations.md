@@ -184,6 +184,15 @@ are kept until someone deletes them unless you set a period). Admins can run it 
 To delete a whole workspace (a test one, or for a deletion request): `python -m repolens.devtools.delete_workspace --email <any person
 in it>` shows what is there; add `--yes` to delete. Take a backup first. It cannot be undone.
 
+## Background work and restarts
+
+Indexing, syncs, investigations and automatic agent runs wait in the database (the `jobs` table), so a restart, a crash or
+a rolling update loses none of them: queued work runs once the API is back, and work a stopped process was holding is
+taken again after `REPOLENS_JOB_LEASE_SECONDS` (300). Several API replicas share the work safely on PostgreSQL. To look at
+it, query the table, for example `SELECT task, status, attempts, run_after, error FROM jobs ORDER BY created_at DESC`.
+A row with status `failed` says why in `error` and is removed after a week. `REPOLENS_JOB_WORKERS=false` turns the workers
+off on a process that should only serve requests; at least one process must keep them on, or nothing runs.
+
 ## Upgrading
 
 Images run `alembic upgrade head` on start, so deploying a new image migrates the database. Take a backup first
