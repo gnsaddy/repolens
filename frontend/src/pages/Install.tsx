@@ -83,8 +83,8 @@ export default function Install() {
       </Section>
 
       <Section id="server" title="Option 3: Kubernetes or a shared server">
-        <p>For a team, run it on a server with PostgreSQL. The repository has Kubernetes files in <code className="font-mono">deploy/k8s</code>. Create the secret from <code className="font-mono">secret.example.yaml</code>, set your host name, then apply them.</p>
-        <Command label="From a clone" text="kubectl apply -k deploy/k8s" />
+        <p>For a team, run it on a server with PostgreSQL. The repository has Kubernetes files in <code className="font-mono">deploy/k8s</code>. Set your host name, then run these. The first command creates the passwords and keys, and changes nothing that is already set.</p>
+        <Command label="From a clone" text={"deploy/k8s/create-secret.sh\nkubectl apply -k deploy/k8s"} />
         <p>These files have not yet been tried on a real cluster for this release, so expect to adjust them. The <a className={link} href={`${REPO_URL}/blob/main/docs/operations.md`} target="_blank" rel="noopener noreferrer">operations guide</a> covers HTTPS, backups, upgrades and Argo CD.</p>
       </Section>
 

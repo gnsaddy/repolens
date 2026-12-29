@@ -67,7 +67,8 @@ Controls implemented (see `docs/architecture.md` for the threat model summary):
   written to the audit log (never the password). Production is the default mode (`REPOLENS_ENV` unset): it refuses to start unless the signing
   secret is at least 32 characters and not an example value, and a separate Fernet key (`REPOLENS_SECRET_KEY`) encrypts connection
   secrets; the encryption key is never derived from the signing secret outside dev (older values are still read while
-  `REPOLENS_SECRET_KEY_LEGACY_FALLBACK` is on). Docker Compose generates both into its `secrets` volume when they are not set, and
+  `REPOLENS_SECRET_KEY_LEGACY_FALLBACK` is on). Docker Compose generates both into its `secrets` volume when they are not set or are example
+  values, `deploy/k8s/create-secret.sh` makes them for Kubernetes without printing them, and Compose
   publishes the API on 127.0.0.1 only (not at all with the HTTPS overlay).
 - `/docs`, `/redoc` and `/openapi.json` exist only when `REPOLENS_ENV=dev`. `/metrics` can require a bearer token
   (`REPOLENS_METRICS_TOKEN`); in Kubernetes it is not reachable from outside the namespace anyway.

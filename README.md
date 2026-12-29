@@ -186,8 +186,8 @@ Tests: `pytest` (SQLite) and `REPOLENS_TEST_DATABASE_URL=postgresql+psycopg://..
 
 ## Deploy
 
-* Kubernetes: `deploy/k8s` (kustomize). Create the secret from `secret.example.yaml` first (make `REPOLENS_SECRET_KEY`
-  as shown in `.env.example`) and set your host name, then `kubectl apply -k deploy/k8s`. It uses the published images
+* Kubernetes: `deploy/k8s` (kustomize). Run `deploy/k8s/create-secret.sh` first (it generates the secrets, and on an
+  upgrade adds only what is missing) and set your host name, then `kubectl apply -k deploy/k8s`. It uses the published images
   at the version in `deploy/k8s/kustomization.yaml`; a new version's images exist only after it is merged, CI passes on
   `main` and CD publishes them. A fork changes the image owner there. Not yet tried on a real cluster for this version. Uses default-deny NetworkPolicies, non-root pods, read-only root FS.
   The API waits for PostgreSQL before it migrates and starts (init container), the database has a patient startup probe for slow
@@ -215,4 +215,4 @@ Every notable change has an entry in [`changelog/`](changelog/README.md) (`make 
 ## Configuration & security
 See `.env.example` and [`SECURITY.md`](SECURITY.md). RepoLens runs in production mode unless `REPOLENS_ENV=dev`, and
 production refuses to start without a strong `REPOLENS_JWT_SECRET` and a separate `REPOLENS_SECRET_KEY` (Docker Compose
-generates both into a volume when they are not set).
+generates both into a volume when they are not set; `deploy/k8s/create-secret.sh` makes them for Kubernetes).

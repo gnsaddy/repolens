@@ -9,6 +9,22 @@ and separate: **encrypted connection secrets in a restored database cannot be re
 
 ## Kubernetes
 
+### Creating the secret
+
+```bash
+deploy/k8s/create-secret.sh                    # the current kubectl context; or: create-secret.sh --context staging
+```
+
+It needs `kubectl` and `openssl`, creates the `repolens` namespace if it is missing, and makes the Secret `repolens-secrets` with a
+random sign-in secret, encryption key and database password. Run it again after an upgrade: it only fills in a sign-in secret or
+encryption key that is missing or still an example, and never changes a real value. It stops, and changes nothing, when the cluster
+cannot be reached, when the Secret is gone but the database volume is still there (restore the Secret from your copy), and when a
+Secret that needs a value is managed by another tool (Sealed Secrets, External Secrets). For your own PostgreSQL, set
+`REPOLENS_DATABASE_URL` when you run it. Then keep a copy outside the cluster:
+`kubectl -n repolens get secret repolens-secrets -o yaml > repolens-secrets.yaml` (this file holds the real values).
+
+### Backups
+
 `deploy/k8s/backup.yaml` adds a nightly `CronJob` (02:15 UTC) that writes a compressed dump (`pg_dump -Fc`) to its own volume
 `repolens-backups`, checks the file can be read back (`pg_restore --list`), and deletes dumps older than 14 days
 (`RETENTION_DAYS`). It runs with the same restricted security settings as the other pods and may only talk to PostgreSQL.
@@ -81,7 +97,7 @@ What is in the repository:
 Steps:
 
 1. **Make your configuration repository** (or fork this one). Copy `deploy/argocd/config-repo-example/kustomization.yaml` into it, then set your host name and the release (`?ref=` and the image tags). Check that it builds: `kubectl kustomize .`.
-2. **Create the secret once**, outside git: copy `deploy/k8s/secret.example.yaml`, fill it in, and `kubectl apply` it, or manage it with Sealed Secrets, External Secrets or SOPS so an encrypted form can live in git. The certificate secret (`repolens-tls`) follows the same rule, unless you use cert-manager.
+2. **Create the secret once**, outside git: run `deploy/k8s/create-secret.sh`, or manage it with Sealed Secrets, External Secrets or SOPS so an encrypted form can live in git. The certificate secret (`repolens-tls`) follows the same rule, unless you use cert-manager.
 3. **Point Argo CD at it.** Edit `deploy/argocd/application.yaml` (`repoURL`, `targetRevision`, `path`) and apply it: `kubectl apply -f deploy/argocd/application.yaml`. For a private repository, give Argo CD a read credential first.
 4. **Release by pull request.** Tag a version in this repository (the CD workflow then publishes the images), then change the `?ref=` and the image tags in your configuration repository. Argo CD shows the diff and syncs it.
 5. **Leave the push-style deploy off.** It is off by default: the CD workflow only publishes images and never needs a kubeconfig. It deploys from CI only if you set the repository variable `DEPLOY_MODE` to `kubectl` (and the `KUBECONFIG_B64` secret).
@@ -207,14 +223,17 @@ From this version RepoLens starts in production mode unless `REPOLENS_ENV=dev` i
 without a real sign-in secret (`REPOLENS_JWT_SECRET`, 32 or more random characters, not an example value) and a separate
 encryption key (`REPOLENS_SECRET_KEY`, a Fernet key). The error names what is missing and how to make it.
 
-* **Kubernetes:** add `REPOLENS_SECRET_KEY` to `repolens-secrets` if it is not there (`python -c "from cryptography.fernet
-  import Fernet; print(Fernet.generate_key().decode())"`). Connection secrets saved while it was empty were encrypted with a key
+* **Kubernetes:** run `deploy/k8s/create-secret.sh` before you apply the new version. It adds what `repolens-secrets` is missing
+  and keeps every real value (see [Creating the secret](#creating-the-secret)). Connection secrets saved while
+  `REPOLENS_SECRET_KEY` was empty were encrypted with a key
   derived from `REPOLENS_JWT_SECRET`; they are still read (`REPOLENS_SECRET_KEY_LEGACY_FALLBACK=true`, the default) and are
   written with the new key the next time each connection is saved.
 * **Docker Compose:** the API now runs in production and keeps its secrets in the `secrets` volume. Leave
   `REPOLENS_JWT_SECRET` and `REPOLENS_SECRET_KEY` empty and they are generated on first start into
-  `/data/secrets/repolens.env`; set them in `.env` to choose your own (a value in `.env` wins). Back up the volume:
-  `docker compose cp api:/data/secrets/repolens.env ./backups/`. Everyone signs in again once, because the sign-in secret
+  `/data/secrets/repolens.env`; set them in `.env` to choose your own (a value in `.env` wins). An `.env` copied from an older
+  `.env.example` needs no edit: its example sign-in secret is ignored and a generated one is used. `make backup` copies the
+  generated file next to the database dump (without a clone:
+  `docker compose cp api:/data/secrets/repolens.env ./repolens-secrets.env`). Everyone signs in again once, because the sign-in secret
   changed. Connections saved under the old built-in development secret are still read while the fallback is on. The API
   port is now published on 127.0.0.1 only; the web app on :8080 proxies `/api` for everyone else, and the HTTPS overlay does
   not publish the API at all. The API docs (`/docs`) are only served in dev.

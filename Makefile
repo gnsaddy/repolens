@@ -58,8 +58,12 @@ build:     ## production build of the web app
 migrate:   ## apply database migrations (uses REPOLENS_DATABASE_URL)
 	$(VENV) && alembic upgrade head
 
-backup:    ## Docker Compose: dump the database to backups/
+backup:    ## Docker Compose: dump the database, and copy the generated secrets, to backups/
 	@mkdir -p backups && f=backups/repolens-$$(date -u +%Y%m%dT%H%M%SZ).dump && docker compose exec -T db pg_dump -U repolens -d repolens -Fc > $$f && docker compose exec -T db pg_restore --list < $$f > /dev/null && echo "backup written: $$f"
+	@f=backups/repolens-$$(date -u +%Y%m%dT%H%M%SZ).secrets.env; \
+	if docker compose cp api:/data/secrets/repolens.env $$f >/dev/null 2>&1; then chmod 600 $$f; \
+	echo "secrets written: $$f (keep a copy apart from the dump: together they open every saved connection)"; \
+	else echo "no generated secrets to copy (set in .env, or the API has not started yet): keep your .env safe"; fi
 restore:   ## Docker Compose: restore a dump into a NEW database: make restore file=backups/x.dump
 	@test -f "$(file)" || (echo 'usage: make restore file=backups/repolens-<time>.dump' && exit 1)
 	docker compose exec -T db psql -U repolens -d postgres -c 'create database repolens_restore'

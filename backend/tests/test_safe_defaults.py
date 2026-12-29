@@ -122,6 +122,28 @@ def test_compose_generates_secrets_once_into_its_volume_and_reads_them_back(prod
     assert explicit.jwt_secret == GOOD_JWT and explicit.secret_key == s.secret_key
 
 
+@pytest.mark.parametrize("env", ["prod", "dev"])
+def test_example_secrets_from_an_old_env_file_are_replaced_and_old_connections_stay_readable(prod, tmp_path, env):
+    example = "change-me-to-a-long-random-string"  # what .env.example held up to 0.2.5
+    old = security._derived_key(example).encrypt(b"gh-token").decode()
+    f = tmp_path / "repolens.env"
+    s = prod(REPOLENS_ENV=env, REPOLENS_JWT_SECRET=example, REPOLENS_SECRET_KEY="", REPOLENS_SECRETS_FILE=str(f))
+    assert s.jwt_secret != example and len(s.jwt_secret) >= 48 and config.secret_problems(s) == []
+    assert example not in f.read_text() and example not in repr(s)
+    assert security.decrypt_secret(old) == "gh-token"
+    new = security.encrypt_secret("x")
+    assert Fernet(s.secret_key.encode()).decrypt(new.encode()) == b"x"  # written with the generated key
+    assert prod().jwt_secret == s.jwt_secret  # the same after a restart
+    prod(REPOLENS_SECRET_KEY_LEGACY_FALLBACK="false", REPOLENS_ENV="prod")
+    with pytest.raises(InvalidToken):
+        security.decrypt_secret(old)
+
+
+def test_a_secret_you_chose_yourself_is_never_replaced(prod, tmp_path):
+    s = prod(REPOLENS_JWT_SECRET="short-but-random-81Zp", REPOLENS_SECRETS_FILE=str(tmp_path / "s.env"))
+    assert s.jwt_secret == "short-but-random-81Zp" and any("at least 32" in p for p in config.secret_problems(s))
+
+
 def test_dev_without_a_secret_generates_one_instead_of_using_a_known_string(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("REPOLENS_JWT_SECRET", raising=False)

@@ -68,6 +68,8 @@ def _fernet() -> MultiFernet:
         keys.append(_derived_key(s.jwt_secret))
     if legacy:  # a Compose install that ran with the old defaults (dev mode, built-in secret) before upgrading
         keys.append(_derived_key(LEGACY_DEV_JWT_SECRET))
+    if legacy and s._replaced_jwt_secret:  # the example value an older .env.example shipped with
+        keys.append(_derived_key(s._replaced_jwt_secret))
     return MultiFernet(keys)
 
 

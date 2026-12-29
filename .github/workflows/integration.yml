@@ -47,14 +47,7 @@ jobs:
           kind load docker-image ghcr.io/gnsaddy/repolens-web:it --name repolens
       - name: Install RepoLens with throwaway secrets
         run: |
-          kubectl apply -f deploy/k8s/namespace.yaml
-          pg=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))")
-          kubectl -n repolens create secret generic repolens-secrets \
-            --from-literal=REPOLENS_JWT_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" \
-            --from-literal=REPOLENS_SECRET_KEY="$(python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
-            --from-literal=REPOLENS_DATABASE_URL="postgresql+psycopg://repolens:${pg}@postgres:5432/repolens" \
-            --from-literal=REPOLENS_LLM_API_KEY="" \
-            --from-literal=POSTGRES_PASSWORD="${pg}"
+          bash deploy/k8s/create-secret.sh   # the documented way, so this run tests it too
           kubectl apply -k deploy/overlays/kind
           kubectl -n repolens rollout status statefulset/postgres --timeout=300s
           kubectl -n repolens rollout status deployment/api --timeout=600s

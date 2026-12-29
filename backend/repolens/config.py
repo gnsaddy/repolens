@@ -4,7 +4,7 @@ import secrets as _secrets
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     # is not set, it is read from here, and generated into it the first time. Docker Compose points this at a volume;
     # in dev it defaults to ./data/secrets.env. Empty in production means the secrets must be set directly (Kubernetes).
     secrets_file: str = ""
+    # The example sign-in secret that generated secrets took the place of (see `_fill_secrets`), "" when there was none.
+    _replaced_jwt_secret: str = PrivateAttr("")
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
     # Repositories
     repos_dir: str = "./data/repos"
@@ -232,6 +234,16 @@ def _generated_secrets(path: Path) -> dict[str, str]:
 
 def _fill_secrets(s: Settings) -> Settings:
     path = s.secrets_file or ("./data/secrets.env" if s.env == "dev" else "")
+    # A .env made from an older .env.example still holds the example values. Everyone can read those in the repository,
+    # so where secrets can be generated they count as not set. The old sign-in secret is kept in memory only to read
+    # connections that were encrypted with the key derived from it (see security._fernet).
+    if path and _is_placeholder(s.jwt_secret):
+        logging.getLogger("repolens.config").warning(
+            "REPOLENS_JWT_SECRET is an example value, so a generated one is used instead; remove it from your settings"
+        )
+        s._replaced_jwt_secret, s.jwt_secret = s.jwt_secret, ""
+    if path and _is_placeholder(s.secret_key):
+        s.secret_key = ""
     # Dev with a sign-in secret set keeps working as before (the encryption key is derived from it, dev only).
     if path and (not s.jwt_secret or (s.env != "dev" and not s.secret_key)):
         found = _generated_secrets(Path(path))
