@@ -1,6 +1,7 @@
 """Provider-neutral LLM adapter. Config comes from the organisation's settings (or env defaults); every call is
 metered through services.usage."""
 
+import logging
 import time
 from dataclasses import dataclass
 
@@ -11,7 +12,9 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import GithubConnection, LLMSetting
 from ..security import decrypt_secret, redact_secrets
-from . import local_models, usage
+from . import hidden_text, local_models, usage
+
+log = logging.getLogger("repolens.llm")
 
 
 @dataclass
@@ -410,7 +413,12 @@ class LLMClient:
         if self.offline:
             raise LLMUnavailable("no hosted LLM configured")
         usage.check_budget(self.db, self.org_id)  # may raise BudgetExceeded
-        prompt = redact_secrets(prompt)
+        cleaned = hidden_text.neutralise(prompt)
+        if cleaned.total:
+            log.warning(
+                "hidden text in a prompt for %s was neutralised: %s", agent, hidden_text.describe(cleaned.found)
+            )
+        prompt = redact_secrets(cleaned.text)
         task = task or llm_router.Task(agent, prompt_chars=len(prompt))
         decision = self.decide(task)
         last: Exception | None = None
