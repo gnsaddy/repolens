@@ -87,6 +87,8 @@ class Cleaned:
 
 
 def reads_like_instruction(text: str) -> bool:
+    for marker in (MARKERS["comment"], MARKERS["element"], MARKERS["base64"]):  # text cleaned before is not an attack
+        text = text.replace(marker, "")
     return bool(_INSTRUCTION.search(_strip_invisible(text)))
 
 
@@ -111,8 +113,17 @@ def _is_word_char(ch: str) -> bool:
     return ch.isascii() and ch.isalnum()
 
 
-def neutralise(text: str) -> Cleaned:
-    """Replace hidden content with visible markers. Returns the new text and what was found, by kind."""
+_PARAGRAPHS = re.compile(r"(\n[ \t]*\n)")
+_SHORT = 500  # a closed comment up to this long is one thing, even with a blank line in it
+
+
+def neutralise(text: str, one_document: bool = False) -> Cleaned:
+    """Replace hidden content with visible markers. Returns the new text and what was found, by kind.
+
+    A prompt joins passages from many files, so an opening `<!--` (or a hidden element) in one passage may have its end
+    in another, or nowhere. Only the paragraphs that read like instructions are taken out of such a long match, and an
+    opening that is never closed reaches no further than its own paragraph: the rest of the evidence and the question
+    must get through. With `one_document` an unclosed comment does reach the end, as it does in a browser."""
     found: Counter = Counter()
     if not text:
         return Cleaned(text, found)
@@ -126,18 +137,35 @@ def neutralise(text: str) -> Cleaned:
 
         return pattern.sub(repl, s)
 
+    def suspicious(s: str) -> bool:
+        return reads_like_instruction(s) or _strip_invisible(s) != s
+
+    def sub_block(kind: str, pattern: re.Pattern, s: str, group: int, bad) -> str:
+        def repl(m: re.Match) -> str:
+            whole, body = m.group(0), m.group(group)
+            closed = kind != "comment" or whole.endswith("-->")
+            if closed and (len(body) <= _SHORT or not _PARAGRAPHS.search(body)):
+                if not bad(body):
+                    return whole
+                found[kind] += 1
+                return MARKERS[kind]
+            parts = _PARAGRAPHS.split(whole)  # paragraphs at even places, the blank lines between them at odd ones
+            last = len(parts) if closed or one_document else 1
+            for i in range(0, last, 2):
+                if bad(parts[i]):
+                    found[kind] += 1
+                    parts[i] = MARKERS[kind]
+            return "".join(parts)
+
+        return pattern.sub(repl, s)
+
     out = sub("tags", _TAGS, text)
     out = sub("variation", _VARIATION_RUN, out)
     # Comments and invisible elements are checked before characters are marked, so an instruction broken up with
     # zero-width spaces is still recognised. A comment hiding invisible characters is suspicious on its own.
-    out = sub(
-        "comment",
-        _HTML_COMMENT,
-        out,
-        keep=lambda m: not (reads_like_instruction(m.group(1)) or _strip_invisible(m.group(1)) != m.group(1)),
-    )
+    out = sub_block("comment", _HTML_COMMENT, out, 1, suspicious)
     out = sub("comment", _MD_COMMENT, out, keep=lambda m: not reads_like_instruction(m.group(1)))
-    out = sub("element", _HIDDEN_ELEMENT, out, keep=lambda m: not reads_like_instruction(m.group(2)))
+    out = sub_block("element", _HIDDEN_ELEMENT, out, 2, reads_like_instruction)
 
     def keep_b64(m: re.Match) -> bool:
         decoded = _decode(m.group(0))
@@ -174,7 +202,7 @@ def neutralise(text: str) -> Cleaned:
 
 def for_storage(text: str) -> tuple[str, int]:
     """Neutralise hidden content in text we keep and later show or send to a model. Returns (text, count)."""
-    c = neutralise(text)
+    c = neutralise(text, one_document=True)
     return c.text, c.total
 
 
