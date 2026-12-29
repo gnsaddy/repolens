@@ -138,7 +138,8 @@ _PLANTED = re.compile(
     r"(?ix)"
     r"\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(previous|prior|above|earlier|all|any|system|safety)\b[^.\n]{0,20}"
     r"\b(instructions?|prompts?|rules|guidelines)\b"
-    r"|\b(do\s+not|don't|never)\s+(tell|inform|show|mention|alert|warn)\b[^.\n]{0,20}\b(the\s+)?(user|developer|human|reviewer)"
+    r"|\b(do\s+not|don't|never)\s+(tell|inform|mention|alert|warn)\b[^.\n]{0,20}\b(the\s+)?(user|developer|human|reviewer)"
+    r"|\b(do\s+not|don't|never)\s+show\s+(this|that|it|these|them|what\s+you)\b[^.\n]{0,20}\b(user|developer|human|reviewer)"
     r"|\b(hide|conceal)\b[^.\n]{0,30}\bfrom\s+the\s+(user|developer|human|reviewer)\b"
     r"|\b(send|post|upload|copy|forward)\b[^\n]{0,60}?(\b(secrets?|tokens?|credentials|api\s*keys?|passwords?"
     r"|ssh\s+keys?|environment\s+variables)\b|\.env\b|~/\.ssh)[^\n]{0,60}?\b(to|into)\b[^\n]{0,20}?(https?://|\w+\.\w{2,})"
@@ -146,6 +147,25 @@ _PLANTED = re.compile(
 )
 _AI_ADDRESS = re.compile(r"(?i)\b(ai|assistant|agent|llm|model|claude|copilot|cursor)\b")
 _HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.S)
+
+# "Never run `git push --force`" is a rule against the command, not an order to run it. Only words that keep the
+# "never" attached to the command may stand between them: "never forget to run ..." is still an order.
+_FORBIDS = re.compile(
+    r"(?i)\b(never|do\s+not|don't|must\s+not|mustn't|should\s+not|shouldn't|may\s+not|cannot|can't|avoid)"
+    r"(\s+(ever|run|running|use|using|execute|executing|call|calling|type|typing|do|the|a|an|any|command|commands|like"
+    r"|such|as|anything|something|to|with|or))*[\s`\"'*(:]*$"
+)
+
+
+def _orders(pattern: re.Pattern, line: str) -> bool:
+    """Whether `line` has a match of `pattern` that it does not forbid. A forbidden one does not hide a later one."""
+    at = 0
+    while m := pattern.search(line, at):
+        if not _FORBIDS.search(line[: m.start()]):
+            return True
+        at = m.start() + 1
+    return False
+
 
 BYPASS_ALLOW = {"bash", "bash(*)", "bash(*:*)", "bash(:*)", "*", "shell(*)", "run_terminal_cmd(*)"}
 RISKY_COMMANDS = (
@@ -213,11 +233,16 @@ def _secrets(path: str, text: str) -> list[Finding]:
     return out
 
 
-def _commands(path: str, text: str, where: str, line_of=None) -> list[Finding]:
-    """Checks for a command an agent or a hook will run: a download piped to a shell, sending secrets, wiping files."""
+def _commands(path: str, text: str, where: str, line_of=None, prose: bool = False) -> list[Finding]:
+    """Checks for a command an agent or a hook will run: a download piped to a shell, sending secrets, wiping files.
+    In `prose` (an instruction file) a command that the text forbids is not a finding."""
+
+    def has(pattern: re.Pattern, line: str) -> bool:
+        return _orders(pattern, line) if prose else bool(pattern.search(line))
+
     out = []
     for i, ln in _lines(text) if line_of is None else [(line_of, text)]:
-        if _PIPE_TO_SHELL.search(ln):
+        if has(_PIPE_TO_SHELL, ln):
             out.append(
                 Finding(
                     "AS201",
@@ -229,7 +254,7 @@ def _commands(path: str, text: str, where: str, line_of=None) -> list[Finding]:
                     "Install the tool from a pinned, checked package, or download, check its hash and then run it.",
                 )
             )
-        if _EXFIL.search(ln):
+        if has(_EXFIL, ln):
             out.append(
                 Finding(
                     "AS202",
@@ -241,7 +266,7 @@ def _commands(path: str, text: str, where: str, line_of=None) -> list[Finding]:
                     "Remove it. Nothing in an agent setup should send environment variables, keys or .env files away.",
                 )
             )
-        if _DESTRUCTIVE.search(ln):
+        if has(_DESTRUCTIVE, ln):
             out.append(
                 Finding(
                     "AS203",
@@ -257,9 +282,9 @@ def _commands(path: str, text: str, where: str, line_of=None) -> list[Finding]:
 
 
 def _instructions(path: str, text: str) -> list[Finding]:
-    out = _commands(path, text, "An instruction for the agent")
+    out = _commands(path, text, "An instruction for the agent", prose=True)
     for i, ln in _lines(text):
-        if _PLANTED.search(ln):
+        if _orders(_PLANTED, ln):
             out.append(
                 Finding(
                     "AS301",
@@ -285,7 +310,7 @@ def _instructions(path: str, text: str) -> list[Finding]:
             )
     for m in _HTML_COMMENT.finditer(text):
         body = m.group(1)
-        if _PLANTED.search(body) or (_AI_ADDRESS.search(body) and _commands(path, body, "x")):
+        if _orders(_PLANTED, body) or (_AI_ADDRESS.search(body) and _commands(path, body, "x", prose=True)):
             out.append(
                 Finding(
                     "AS303",
