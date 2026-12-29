@@ -192,6 +192,28 @@ After changing `REPOLENS_EMBEDDING_*`, run `python -m repolens.devtools.reembed`
 
 **If you ran the reembed tool of 0.2.4 or earlier**, unchanged code chunks and older commits kept no vector (PostgreSQL) or the old model's vector (SQLite) after the re-index that followed. Running the tool once more repairs this.
 
+### Upgrading to separate secrets (production by default)
+
+From this version RepoLens starts in production mode unless `REPOLENS_ENV=dev` is set, and production refuses to start
+without a real sign-in secret (`REPOLENS_JWT_SECRET`, 32 or more random characters, not an example value) and a separate
+encryption key (`REPOLENS_SECRET_KEY`, a Fernet key). The error names what is missing and how to make it.
+
+* **Kubernetes:** add `REPOLENS_SECRET_KEY` to `repolens-secrets` if it is not there (`python -c "from cryptography.fernet
+  import Fernet; print(Fernet.generate_key().decode())"`). Connection secrets saved while it was empty were encrypted with a key
+  derived from `REPOLENS_JWT_SECRET`; they are still read (`REPOLENS_SECRET_KEY_LEGACY_FALLBACK=true`, the default) and are
+  written with the new key the next time each connection is saved.
+* **Docker Compose:** the API now runs in production and keeps its secrets in the `secrets` volume. Leave
+  `REPOLENS_JWT_SECRET` and `REPOLENS_SECRET_KEY` empty and they are generated on first start into
+  `/data/secrets/repolens.env`; set them in `.env` to choose your own (a value in `.env` wins). Back up the volume:
+  `docker compose cp api:/data/secrets/repolens.env ./backups/`. Everyone signs in again once, because the sign-in secret
+  changed. Connections saved under the old built-in development secret are still read while the fallback is on. The API
+  port is now published on 127.0.0.1 only; the web app on :8080 proxies `/api` for everyone else, and the HTTPS overlay does
+  not publish the API at all. The API docs (`/docs`) are only served in dev.
+* **A laptop:** `./run-local.sh` and `make dev-api` set `REPOLENS_ENV=dev` for you. Without `REPOLENS_JWT_SECRET`, dev
+  generates one into `./data/secrets.env` instead of using a known string.
+* Once every connection has been saved again or re-entered, set `REPOLENS_SECRET_KEY_LEGACY_FALLBACK=false` so that only
+  `REPOLENS_SECRET_KEY` can decrypt them.
+
 ## Versions and releases
 The app is at **v0.2.6**. The number lives in `backend/repolens/__init__.py` (`VERSION_LABEL`, with the same number as `__version__` for packaging), `frontend/src/lib/version.ts` and `frontend/package.json`; `tests/test_version.py` fails if they disagree. The image tags in `deploy/` (and the `?ref=` in the example settings repository) carry it too; `tests/test_deploy_files.py` fails if one is left behind. `GET /healthz` returns it (`{"status": "ok", "version": "v0.2.6"}`), which is the quickest way to see what a server runs. To make a version: work on a branch named after it (`0.2.6`), change the number in those places (and the changelog file, which is named after it), commit, open a pull request into `main` and merge it once CI passes; CI then runs on `main` and the CD workflow publishes the images at that version. Push a tag with the same number, for example `v0.2.6`, only when you also want to deploy to a cluster. The deploy workflow (`cd.yml`) only starts on tags shaped like `vMAJOR.MINOR.PATCH`, so a tag such as `v0.2-beta` publishes nothing.
 

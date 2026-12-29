@@ -23,15 +23,17 @@ services:
     env_file: [{ path: .env, required: false }]
     extra_hosts: ["host.docker.internal:host-gateway"]   # a model server on this machine (Linux needs this line)
     environment:
-      REPOLENS_ENV: ${REPOLENS_ENV:-dev}
+      REPOLENS_ENV: ${REPOLENS_ENV:-prod}
+      REPOLENS_SECRETS_FILE: /data/secrets/repolens.env   # secrets not set in .env are generated here on first start
       REPOLENS_DATABASE_URL: postgresql+psycopg://repolens:${POSTGRES_PASSWORD:-repolens}@db:5432/repolens
       REPOLENS_OTLP_ENDPOINT: ${REPOLENS_OTLP_ENDPOINT:-}
     volumes:
       - repos:/data/repos
+      - secrets:/data/secrets   # back this volume up: encrypted connection secrets need its key
       - ${REPOLENS_LOCAL_REPOS:-./data/local-repos}:/mnt/repos:ro   # mount local git repos here
     depends_on:
       db: { condition: service_healthy }
-    ports: ["${API_PORT:-8000}:8000"]
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]   # this machine only; others use the web app, which proxies /api
 
   web:
     logging: *logging
@@ -46,8 +48,9 @@ services:
     profiles: [telemetry]
     image: jaegertracing/all-in-one:1.62.0
     environment: { COLLECTOR_OTLP_ENABLED: "true" }
-    ports: ["16686:16686", "4318:4318"]
+    ports: ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
 
 volumes:
   pgdata:
   repos:
+  secrets:

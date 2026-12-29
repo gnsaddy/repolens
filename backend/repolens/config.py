@@ -1,4 +1,8 @@
+import logging
+import os
+import secrets as _secrets
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -7,10 +11,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="REPOLENS_", env_file=".env", extra="ignore")
 
-    env: str = "dev"
+    # "prod" unless you say otherwise: production refuses to start without real secrets (see `secret_problems`),
+    # keeps the SSRF guards on and hides the API docs. "dev" is for a laptop: run-local.sh, `make dev-api` and the
+    # tests set it.
+    env: str = "prod"
     database_url: str = "sqlite:///./repolens.db"
-    # Auth
-    jwt_secret: str = "dev-insecure-change-me"
+    # Auth. Signs sign-in tokens: at least 32 random characters in production. Empty: taken from `secrets_file`.
+    jwt_secret: str = ""
     jwt_ttl_minutes: int = 60 * 12
     investigation_timeout_s: int = 300  # a run that takes longer is stopped and marked failed (0 = no limit)
     # Where the client address comes from. 0 = the direct peer. Behind N trusted proxies that each append to
@@ -40,8 +47,17 @@ class Settings(BaseSettings):
     allow_registration: bool = True
     # Externally visible base URL (https://repolens.example.com), used for the SSO redirect URI.
     public_url: str = ""
-    # Secrets at rest (Fernet key, urlsafe base64 32 bytes). Derived from jwt_secret when empty (dev only).
+    # Secrets at rest (Fernet key, urlsafe base64 32 bytes), separate from jwt_secret. Required in production; empty in
+    # dev means one is generated into `secrets_file`.
     secret_key: str = ""
+    # Values encrypted before a separate secret_key was required used a key derived from jwt_secret. With this on (the
+    # default) they can still be read, and are written again with secret_key the next time they are saved. Turn it off
+    # once every connection has been saved again or re-entered.
+    secret_key_legacy_fallback: bool = True
+    # A file that holds generated secrets (REPOLENS_JWT_SECRET and REPOLENS_SECRET_KEY lines, mode 600). When a secret
+    # is not set, it is read from here, and generated into it the first time. Docker Compose points this at a volume;
+    # in dev it defaults to ./data/secrets.env. Empty in production means the secrets must be set directly (Kubernetes).
+    secrets_file: str = ""
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
     # Repositories
     repos_dir: str = "./data/repos"
@@ -135,6 +151,90 @@ class Settings(BaseSettings):
     github_login_client_secret: str = ""
 
 
+# Values that only ever appeared in examples (.env.example, deploy/k8s/secret.example.yaml, the old built-in default).
+_PLACEHOLDERS = ("dev-insecure", "change-me", "changeme", "replace-me", "replace_me", "your-secret", "secret")
+
+
+def _is_placeholder(value: str) -> bool:
+    low = value.strip().lower()
+    return low in _PLACEHOLDERS or any(p in low for p in _PLACEHOLDERS[:5])
+
+
+def secret_problems(s: Settings) -> list[str]:
+    """Why these settings may not run in production (empty when they may). Checked at start-up outside dev."""
+    from cryptography.fernet import Fernet
+
+    out = []
+    if not s.jwt_secret:
+        out.append("REPOLENS_JWT_SECRET is not set")
+    elif _is_placeholder(s.jwt_secret):
+        out.append(
+            "REPOLENS_JWT_SECRET is an example value; generate one: "
+            "python -c 'import secrets; print(secrets.token_urlsafe(48))'"
+        )
+    elif len(s.jwt_secret) < 32:
+        out.append("REPOLENS_JWT_SECRET must be at least 32 characters")
+    if not s.secret_key:
+        out.append(
+            "REPOLENS_SECRET_KEY is not set (a Fernet key: python -c 'from cryptography.fernet import Fernet; "
+            "print(Fernet.generate_key().decode())'); see docs/operations.md, Upgrading to separate secrets"
+        )
+    else:
+        try:
+            Fernet(s.secret_key.encode())
+        except ValueError:
+            out.append("REPOLENS_SECRET_KEY is not a Fernet key (32 bytes, url-safe base64)")
+        if s.secret_key == s.jwt_secret:
+            out.append("REPOLENS_SECRET_KEY must not be the same as REPOLENS_JWT_SECRET")
+    return out
+
+
+def _read_secrets(path: Path) -> dict[str, str]:
+    out = {}
+    for line in path.read_text().splitlines():
+        k, sep, v = line.partition("=")
+        if sep and not line.lstrip().startswith("#"):
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _generated_secrets(path: Path) -> dict[str, str]:
+    """The secrets in `path`, generated the first time. Safe when several processes start at once: the file is written
+    whole under another name and linked into place, so exactly one set wins and every process reads that one."""
+    if not path.exists():
+        from cryptography.fernet import Fernet
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = (
+            "# Generated by RepoLens on first start. Keep a copy: encrypted connection secrets cannot be read without\n"
+            "# REPOLENS_SECRET_KEY. Setting either variable directly takes precedence over this file.\n"
+            f"REPOLENS_JWT_SECRET={_secrets.token_urlsafe(48)}\n"
+            f"REPOLENS_SECRET_KEY={Fernet.generate_key().decode()}\n"
+        )
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{_secrets.token_hex(4)}")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(body)
+        try:
+            os.link(tmp, path)  # fails if another process got there first; its file is the one to use
+            logging.getLogger("repolens.config").warning("generated new secrets in %s; keep a copy of this file", path)
+        except FileExistsError:
+            pass
+        finally:
+            tmp.unlink()
+    return _read_secrets(path)
+
+
+def _fill_secrets(s: Settings) -> Settings:
+    path = s.secrets_file or ("./data/secrets.env" if s.env == "dev" else "")
+    # Dev with a sign-in secret set keeps working as before (the encryption key is derived from it, dev only).
+    if path and (not s.jwt_secret or (s.env != "dev" and not s.secret_key)):
+        found = _generated_secrets(Path(path))
+        s.jwt_secret = s.jwt_secret or found.get("REPOLENS_JWT_SECRET", "")
+        s.secret_key = s.secret_key or found.get("REPOLENS_SECRET_KEY", "")
+    return s
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return _fill_secrets(Settings())

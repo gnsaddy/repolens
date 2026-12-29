@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, MultiFernet
 
 from .config import get_settings
 
@@ -47,12 +47,28 @@ def decode_token(token: str) -> dict:
     return jwt.decode(token, get_settings().jwt_secret, algorithms=["HS256"])
 
 
-def _fernet() -> Fernet:
+LEGACY_DEV_JWT_SECRET = "dev-insecure-change-me"  # the old built-in default, which dev databases were encrypted with
+
+
+def _derived_key(secret: str) -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))
+
+
+def _fernet() -> MultiFernet:
+    """Encrypts with REPOLENS_SECRET_KEY. Decryption also tries the key that older versions derived from the sign-in
+    secret, so connections saved before the two were separated still work (see secret_key_legacy_fallback)."""
     s = get_settings()
-    key = s.secret_key
-    if not key:
-        key = base64.urlsafe_b64encode(hashlib.sha256(s.jwt_secret.encode()).digest()).decode()
-    return Fernet(key.encode())
+    keys: list[Fernet] = []
+    if s.secret_key:
+        keys.append(Fernet(s.secret_key.encode()))
+    elif s.env != "dev":
+        raise RuntimeError("REPOLENS_SECRET_KEY must be set outside dev")
+    legacy = s.secret_key_legacy_fallback or s.env == "dev"
+    if s.jwt_secret and (legacy or not keys):
+        keys.append(_derived_key(s.jwt_secret))
+    if legacy:  # a Compose install that ran with the old defaults (dev mode, built-in secret) before upgrading
+        keys.append(_derived_key(LEGACY_DEV_JWT_SECRET))
+    return MultiFernet(keys)
 
 
 def encrypt_secret(value: str) -> str:

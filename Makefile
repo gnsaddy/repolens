@@ -16,7 +16,7 @@ stop:      ## stop the local stack
 logs:      ## tail the API log
 	tail -f .run/api.log
 dev-api:   ## API with auto-reload on SQLite
-	$(VENV) && uvicorn repolens.main:app --reload --port 8000
+	$(VENV) && REPOLENS_ENV=$${REPOLENS_ENV:-dev} uvicorn repolens.main:app --reload --port 8000
 dev-web:   ## Vite dev server (proxies /api to :8000)
 	cd frontend && npm run dev
 
