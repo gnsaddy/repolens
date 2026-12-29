@@ -5,7 +5,8 @@ go on looking: search with other words, open the file a hit points to, find who 
 model do that, with three tools and hard limits (steps, chunks added, seconds). What it finds is real indexed code and
 goes into the same ranking, the same report and the same verification as everything else, with a note of which look
 found it. The model never runs or changes anything, and the incident text and everything a tool returns are untrusted
-data: an instruction inside them is not followed, and an action outside the three tools is ignored.
+data: an instruction inside them is not followed, and an action outside the three tools is ignored. Each look is
+scored by `action_risk` first, and one it blocks (opening a file that holds secrets) is not run.
 """
 
 import json
@@ -13,6 +14,8 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+
+from . import action_risk
 
 MAX_STEPS = 5
 MAX_ADDED = 10  # chunks the explorer may add to the evidence
@@ -109,6 +112,13 @@ def explore(
         if action.tool == "done":
             steps.append({"tool": "done", "args": {}, "why": action.why, "found": 0})
             break
+        vetted = action_risk.assess(f"code.{action.tool}", [action.args["file"]] if action.tool == "open" else [])
+        if vetted.decision == "block":
+            steps.append(
+                {"tool": action.tool, "args": action.args, "why": action.why, "found": 0, "blocked": vetted.reasons[:2]}
+            )
+            looked.append(f"{i}. {action.tool} {json.dumps(action.args)}: not allowed, {action_risk.explain(vetted)}")
+            continue
         text, found = run_tool(action)
         found = found[: MAX_ADDED - len(added)]
         added += found
@@ -128,5 +138,8 @@ def describe(steps: list[dict]) -> str:
             parts.append("stopped: enough evidence")
             continue
         arg = next(iter(s["args"].values()), "")
+        if s.get("blocked"):
+            parts.append(f"{s['tool']} {str(arg)[:40]!r} was blocked")
+            continue
         parts.append(f"{s['tool']} {str(arg)[:40]!r} found {s['found']}")
     return f"{len(steps)} look(s): " + "; ".join(parts)

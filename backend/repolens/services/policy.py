@@ -4,6 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from ..deps import Principal, audit
+from .action_risk import Assessment, explain
 
 ACTION_MIN_ROLE = {
     "repo.create": "member",
@@ -59,6 +60,21 @@ ACTION_MIN_ROLE = {
 }
 _RANK = {"viewer": 0, "member": 1, "admin": 2}
 
+# What each action the agent can take is able to do, for `action_risk.assess`: whether it writes anything, how far it
+# reaches (0: only RepoLens, 1: people outside the workspace) and how hard it is to undo (0: a click, 1: never). An
+# action that is not listed here is blocked.
+AGENT_ACTIONS: dict[str, dict] = {
+    "code.search": {"writes": False, "reach": 0.0, "undo": 0.0},  # an investigation searches the indexed code
+    "code.open": {"writes": False, "reach": 0.0, "undo": 0.0},  # it opens an indexed file
+    "code.callers": {"writes": False, "reach": 0.0, "undo": 0.0},  # it looks up who calls a function
+    "inbox.draft": {"writes": True, "reach": 0.0, "undo": 0.0},  # a note in the Agent inbox, deleted with a click
+    "wiki.proposal": {"writes": True, "reach": 0.1, "undo": 0.1},  # an edit that waits in the wiki proposals
+    # a comment on a pull request: people are notified and it may be public; deleting it does not unsend that
+    "pull_request.comment": {"writes": True, "reach": 0.6, "undo": 0.5, "approver": "admin"},
+    # a draft pull request on a new branch: closing it and deleting the branch undoes most of it
+    "pull_request.open": {"writes": True, "reach": 0.5, "undo": 0.3},
+}
+
 
 def authorize(
     db: Session, p: Principal, action: str, target: str = "", extra_check: str | None = None, **detail
@@ -76,3 +92,19 @@ def authorize(
         audit(db, p, action, target, allowed=False, reason=reason, **detail)
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"Action '{action}' denied: {reason}")
     audit(db, p, action, target, allowed=True, **detail)
+
+
+def authorize_agent_action(db: Session, p: Principal, a: Assessment, target: str = "") -> None:
+    """A person asks for something the agent drafted to be carried out. Raise 403 when its risk blocks it, or when it
+    needs an admin and the person is not one; audit the decision with the risk either way."""
+    reason = None
+    if a.decision == "block":
+        reason = explain(a)
+    elif a.decision == "approve" and a.needs == "admin" and p.role != "admin":
+        reason = f"requires admin: {explain(a)}"
+    detail = {"risk": a.score, "decision": a.decision, "reasons": a.reasons[:3]}
+    audit(
+        db, p, f"agent.{a.action}", target, allowed=reason is None, **({"reason": reason} if reason else {}), **detail
+    )
+    if reason:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, reason)

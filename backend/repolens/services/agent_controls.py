@@ -117,6 +117,14 @@ def trace(run: AgentRun, what: str) -> None:
     run.detail = d
 
 
+def note_risk(run: AgentRun, what: str, a) -> None:
+    """Add the risk of something the run drafted to its trace, so the Agent page shows what a person would approve.
+    `a` is an `action_risk.Assessment`; a blocked draft cannot be carried out, whoever approves it."""
+    from .action_risk import explain
+
+    trace(run, f"{what}: {explain(a)}")
+
+
 def cancelled(db: Session, run: AgentRun) -> bool:
     """Whether an admin cancelled this run while its work was going on. Workers ask between their steps."""
     db.commit()  # what the worker noted so far is kept; refreshing would drop it
