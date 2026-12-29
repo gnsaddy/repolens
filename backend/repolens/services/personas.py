@@ -8,6 +8,7 @@ that fail are counted and dropped, never shown. Nothing is run, and a review is 
 saw whole and which only in part."""
 
 import ast
+import hashlib
 import re
 from dataclasses import dataclass, replace
 
@@ -16,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..models import CodeChunk, KGNode, PersonaRun, Repository
 from ..security import redact_stored
-from . import features, fixes, gitops
+from . import agent_setup, features, fixes, gitops
 from . import risk as oracle
 from .access import Scope
 from .answer_memory import _words
@@ -343,6 +344,23 @@ def listing() -> list[dict]:
 
 def _squash(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
+
+
+def finding_id(persona: str, file: str, evidence: str) -> str:
+    """A finding's name that survives a new push: the reviewer, the file and the quoted code, with spacing ignored.
+    Line numbers are left out because they move when code above the finding changes."""
+    key = "\0".join((persona, file, _squash(evidence)))
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
+
+
+def name_findings(persona: str, findings: list[dict]) -> list[dict]:
+    """Give each finding its stable id. Two findings quoting the same code get -2, -3 in the order they are listed."""
+    seen: dict[str, int] = {}
+    for f in findings:
+        fid = finding_id(persona, str(f.get("file", "")), str(f.get("evidence", "")))
+        seen[fid] = seen.get(fid, 0) + 1
+        f["id"] = fid if seen[fid] == 1 else f"{fid}-{seen[fid]}"
+    return findings
 
 
 def _line_of(text: str, quote: str) -> int | None:
@@ -707,6 +725,8 @@ def run(
     if persona.uses_dependencies:
         facts, hidden = features.dependency_facts(db, org, scope, repo, list(texts))
         prompt += features.context_prompt(facts, hidden, [])
+    if persona_key == "security-auditor" and not design:
+        prompt += agent_setup.prompt_block(db, repo.id)
     task = Task("persona-reviewer", prompt_chars=len(prompt), evidence=len(texts), prefer="strong")
 
     def valid(t: str) -> bool:
@@ -749,6 +769,7 @@ def run(
         built, dropped = verify_design(data, texts)
     else:
         findings, dropped = verify(data.get("findings"), texts)
+        name_findings(row.persona, findings)
     row.model = ((res.route or {}).get("model") if isinstance(res.route, dict) else None) or llm.model
     row.summary = redact_stored(str(data.get("summary", ""))[:2000])[0]
     row.findings = findings

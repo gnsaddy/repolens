@@ -337,6 +337,7 @@ def propose(db: Session, user_id: str, inv: Investigation) -> FixProposal:
             model=draft.model,
             created_by=user_id,
         )
+        row.checks = {**checks, "risk": pull_request_risk(db, row).as_dict()}  # rescored with the target when decided
         db.add(row)
         db.commit()
         return row
@@ -347,6 +348,28 @@ def propose(db: Session, user_id: str, inv: Investigation) -> FixProposal:
 
 
 # ------------------------------------------------------------------------------------------------ approval
+def pull_request_risk(db: Session, row: FixProposal, public: bool | None = None):
+    """The risk of opening a pull request with this fix: the files it changes, how much code depends on them, whether
+    the repository is public, and the text that would be pushed (an added secret blocks it)."""
+    from . import action_risk
+
+    paths = sorted({e["path"] for e in row.edits})
+    dependents = 0
+    repo = db.get(Repository, row.repo_id)
+    if repo is not None and paths:
+        try:
+            graph = oracle._graph_context(db, oracle.from_files(repo, [{"path": p} for p in paths]))
+            dependents = len({d["node_id"] for d in graph.dependents})
+        except Exception:  # the graph is only a hint; without it the files alone are scored
+            dependents = 0
+    added = "\n".join(
+        line[1:] for line in (row.diff or "").splitlines() if line.startswith("+") and not line.startswith("+++")
+    )
+    return action_risk.assess(
+        "pull_request.open", paths, f"{row.rationale}\n{added}", public=public, dependents=dependents
+    )
+
+
 def open_pull_request(db: Session, row: FixProposal, client, gh_repo: str, inv_title: str) -> str:
     """Create a branch with the approved edits and open a *draft* pull request. Refuses if the files have moved on."""
     base = client.default_branch(gh_repo)

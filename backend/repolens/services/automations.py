@@ -17,9 +17,7 @@ every start is written to the audit log. Which model wrote what is kept on the r
 
 import logging
 import re
-import threading
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
@@ -38,13 +36,12 @@ from ..models import (
     User,
 )
 from ..security import redact_stored
-from . import agent_controls, ci_logs
+from . import action_risk, agent_controls, ci_logs, job_queue
 from .access import scope_for_user_id
 from .github import GitHubError
 from .investigations import create_investigation, submit
 
 log = logging.getLogger("repolens.automations")
-_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="automation")
 
 CI = "ci_failure"
 PR = "pr_review"
@@ -201,10 +198,7 @@ def _repos(db: Session, payload: dict) -> list[Repository]:
 
 
 def _submit(fn, *args) -> None:  # type: ignore[no-untyped-def]
-    if get_settings().run_jobs_inline:
-        fn(*args)
-    else:
-        _pool.submit(fn, *args)
+    job_queue.submit(fn, *args, key=f"{fn.__name__}:{args[0]}")
 
 
 def ci_key(wr: dict) -> str:
@@ -291,6 +285,9 @@ def on_workflow_run(db: Session, payload: dict) -> dict:
     return {"automation": started}
 
 
+# Not run again after a worker stops part way: a review or a comment may already be on GitHub. The run is marked
+# stopped by agent_controls.reap_stuck instead.
+@job_queue.task("automation", recover=False)
 def work(agent_run_id: str, full_name: str, gh_run_id: int, room: int) -> None:
     """Read the failed jobs of one run and start the investigations. Never raises: the record says what happened."""
     from ..api.github import make_client  # imported here: the api package imports this one
@@ -357,10 +354,8 @@ def _again(db: Session, run: AgentRun, e: Exception, fn, args: tuple) -> bool:  
     db.commit()
     if get_settings().run_jobs_inline or wait <= 0:
         fn(*args)
-    else:
-        timer = threading.Timer(wait, lambda: _pool.submit(fn, *args))
-        timer.daemon = True  # a wait must not keep the server from stopping
-        timer.start()
+    else:  # kept in the jobs table, so the retry survives a restart
+        job_queue.submit(fn, *args, delay=wait, key=f"agent-run:{run.id}")
     return True
 
 
@@ -593,6 +588,7 @@ def hunks(patch: str) -> list[tuple[int, int]]:
     return out
 
 
+@job_queue.task("automation", recover=False)
 def work_pr(agent_run_id: str, full_name: str, number: int) -> None:
     """Read a pull request's changed files and have the specialists review them. Never raises."""
     from ..api.github import make_client
@@ -912,9 +908,69 @@ def review_status(detail: dict) -> str:
     return f"Incomplete: {'; '.join(missing)}. {line}" if missing else line
 
 
-def compose_review_comment(rows: list[PersonaRun], number: int, head: str, detail: dict) -> str:
+def finding_key(persona: str, f: dict) -> str:
+    """The stable id of a finding; reviews saved before ids existed get theirs worked out the same way."""
+    from . import personas
+
+    return str(f.get("id") or personas.finding_id(persona, str(f.get("file", "")), str(f.get("evidence", ""))))
+
+
+def finding_index(rows: list[PersonaRun]) -> dict[str, dict]:
+    """What is kept on the draft to compare the next push with: each finding's id with enough to name it."""
+    out: dict[str, dict] = {}
+    for r in rows:
+        for f in r.findings or []:
+            out[finding_key(r.persona, f)] = {
+                "persona": r.persona,
+                "title": str(f.get("title", ""))[:200],
+                "file": str(f.get("file", ""))[:300],
+                "severity": str(f.get("severity", "info")),
+            }
+    return out
+
+
+def previous_review(db: Session, run: AgentRun, repo_id: str, number: int, head: str) -> AgentDraft | None:
+    """The newest review comment that was posted on the same pull request at another commit. A draft that is waiting or
+    was archived does not count: people on the pull request never saw it, so its findings must be told in full."""
+    for d in db.scalars(
+        select(AgentDraft)
+        .where(
+            AgentDraft.org_id == run.org_id,
+            AgentDraft.repo_id == repo_id,
+            AgentDraft.kind == "pr_comment",
+            AgentDraft.status == "posted",
+            AgentDraft.run_id != run.id,
+        )
+        .order_by(AgentDraft.created_at.desc())
+        .limit(200)
+    ):
+        meta = d.meta or {}
+        if meta.get("number") == number and meta.get("head") != head and isinstance(meta.get("findings"), dict):
+            return d
+    return None
+
+
+def _finding_lines(f: dict, fid: str, new: bool) -> list[str]:
+    where = f"`{f.get('file')}:{f.get('line')}`" if f.get("line") else f"`{f.get('file')}`"
+    tag = " · new" if new else ""
+    out = ["", f"- **{f.get('severity', 'info')}**: {f.get('title', '')} ({where}) `{fid}`{tag}"]
+    if f.get("explanation"):
+        out.append(f"  {f['explanation']}")
+    if f.get("suggestion"):
+        out.append(f"  Suggestion: {f['suggestion']}")
+    return out
+
+
+def compose_review_comment(
+    rows: list[PersonaRun], number: int, head: str, detail: dict, previous: dict | None = None
+) -> str:
     """The reviews of one pull request as one Markdown comment. It says only what the reviews say, and says first what
-    is missing from them: a reviewer that failed, changed files that were not read."""
+    is missing from them: a reviewer that failed, changed files that were not read.
+
+    With `previous` ({"head": sha, "findings": {id: {...}}} from the last review of the same pull request), findings
+    already reported are listed by title only and findings that are gone are listed as fixed, so a new push shows
+    what changed. A finding of a reviewer that failed this time, or in a file not read this time, is not called fixed.
+    """
     out = [f"### RepoLens review of #{number} at `{head[:7]}`", ""]
     read = len(detail["files"])
     not_read = sum(detail["unread"].values())
@@ -933,6 +989,13 @@ def compose_review_comment(rows: list[PersonaRun], number: int, head: str, detai
     models = sorted({r.model for r in rows if r.model})
     out += ["", f"_AI generated by {', '.join(models) or 'a language model'}. Findings quote the code they are about._"]
     by_persona = {r.persona: r for r in rows}
+    before: dict[str, dict] = (previous or {}).get("findings") or {}
+    if previous is not None:
+        out += [
+            "",
+            f"_Compared with the last review, at `{str(previous.get('head', ''))[:7]}`: findings marked **new** were "
+            "not reported then; the others are listed by title only._",
+        ]
     for review in detail["reviews"]:
         out += ["", f"#### {PERSONA_NAMES.get(review['persona'], review['persona'])}"]
         r = by_persona.get(review["persona"])
@@ -944,14 +1007,44 @@ def compose_review_comment(rows: list[PersonaRun], number: int, head: str, detai
         if not findings:
             out.append("")
             out.append(f"No findings from this reviewer in the {read} file(s) read." if partial else "No findings.")
+        still: list[str] = []
         for f in findings:
-            where = f"`{f.get('file')}:{f.get('line')}`" if f.get("line") else f"`{f.get('file')}`"
-            out += ["", f"- **{f.get('severity', 'info')}**: {f.get('title', '')} ({where})"]
-            if f.get("explanation"):
-                out.append(f"  {f['explanation']}")
-            if f.get("suggestion"):
-                out.append(f"  Suggestion: {f['suggestion']}")
+            fid = finding_key(r.persona, f)
+            if previous is not None and fid in before:
+                still.append(f"`{fid}` {f.get('title', '')} (`{f.get('file')}`)")
+                continue
+            out += _finding_lines(f, fid, new=previous is not None)
+        if still:
+            out += ["", f"Still open from the last review ({len(still)}): " + "; ".join(still) + "."]
+    if previous is not None:
+        now = {finding_key(r.persona, f) for r in rows for f in r.findings or []}
+        reviewed = {r.persona for r in rows}
+        files = set(detail["files"])
+        fixed = [
+            (fid, f)
+            for fid, f in before.items()
+            if fid not in now and f.get("persona") in reviewed and f.get("file") in files | _removed(detail, files)
+        ]
+        fixed_ids = {fid for fid, _ in fixed}
+        unsure = [
+            fid for fid, f in before.items() if fid not in now and fid not in fixed_ids and f.get("persona") in reviewed
+        ]
+        if fixed:
+            out += ["", f"#### Fixed since `{str(previous.get('head', ''))[:7]}`"]
+            out += [f"- `{fid}` {f.get('title', '')} (`{f.get('file')}`)" for fid, f in fixed]
+        if unsure:
+            out += [
+                "",
+                f"{len(unsure)} earlier finding(s) are in files this review did not read, "
+                "so they are not marked fixed.",
+            ]
     return "\n".join(out)[:MAX_COMMENT]
+
+
+def _removed(detail: dict, read: set[str]) -> set[str]:
+    """Files GitHub reported as removed in this push: a finding in a deleted file is gone with it."""
+    skipped = detail.get("skipped", [])
+    return {s["file"] for s in skipped if "removed" in str(s.get("why", "")) and s["file"] not in read}
 
 
 def drop_waiting_comments(db: Session, run_id: str) -> None:
@@ -973,17 +1066,34 @@ def draft_review(
     if not rows:
         return
     drop_waiting_comments(db, run.id)
-    db.add(
-        AgentDraft(
-            org_id=run.org_id,
-            repo_id=repo.id,
-            run_id=run.id,
-            kind="pr_comment",
-            title=run.title,
-            body=compose_review_comment(rows, number, head, detail),
-            meta={"repo": full_name, "number": number, "head": head, "link": run.link},
-        )
+    prev = previous_review(db, run, repo.id, number, head)
+    previous = None
+    if prev is not None:  # a finding the admin cut from the comment before posting it was not seen either
+        seen = {fid: f for fid, f in prev.meta["findings"].items() if f"`{fid}`" in prev.body}
+        previous = {"head": prev.meta.get("head", ""), "findings": seen}
+    index = finding_index(rows)
+    changes = None
+    if previous is not None:
+        old = set(previous["findings"])
+        changes = {"new": len(set(index) - old), "still_open": len(set(index) & old), "gone": len(old - set(index))}
+    draft = AgentDraft(
+        org_id=run.org_id,
+        repo_id=repo.id,
+        run_id=run.id,
+        kind="pr_comment",
+        title=run.title,
+        body=compose_review_comment(rows, number, head, detail, previous),
+        meta={
+            "repo": full_name,
+            "number": number,
+            "head": head,
+            "link": run.link,
+            "findings": index,
+            **({"since": previous["head"], "changes": changes} if previous is not None else {}),
+        },
     )
+    db.add(draft)
+    agent_controls.note_risk(run, "The review comment", draft_risk(draft))
     db.commit()
 
 
@@ -1002,6 +1112,18 @@ def draft_investigations(db: Session, run: AgentRun, repo: Repository, ids: list
         db.commit()
 
 
+DRAFT_ACTIONS = {"pr_comment": "pull_request.comment", "wiki_proposal": "wiki.proposal"}
+
+
+def draft_risk(draft: AgentDraft, body: str | None = None) -> action_risk.Assessment:
+    """The risk of carrying out what a draft in the inbox proposes, scored on the text that would be posted."""
+    files = [str(f) for f in (draft.meta or {}).get("files", [])][:50]
+    if draft.kind == "wiki_proposal" and (draft.meta or {}).get("path"):
+        files = [str(draft.meta["path"])]
+    text = body if body is not None else draft.body
+    return action_risk.assess(DRAFT_ACTIONS.get(draft.kind, "inbox.draft"), files, text or "")
+
+
 def post_draft(db: Session, draft: AgentDraft, user_id: str, body: str | None = None) -> AgentDraft:
     """Put a drafted comment on its pull request. Called only from an admin's approval; the one place the agent writes
     to GitHub. A footer says an AI wrote it and a person approved it. On a refusal the draft stays, with the reason."""
@@ -1016,6 +1138,11 @@ def post_draft(db: Session, draft: AgentDraft, user_id: str, body: str | None = 
         raise ValueError(f"The comment must be 1 to {MAX_COMMENT} characters")
     if FOOTER.strip() not in text:
         text += FOOTER
+    vetted = draft_risk(draft, text)
+    if vetted.decision == "block":
+        draft.error = action_risk.explain(vetted)
+        db.commit()
+        raise ValueError(draft.error)
     try:
         url = make_client(db, draft.org_id).comment_pull(str(draft.meta["repo"]), int(draft.meta["number"]), text)
     except GitHubError as e:
@@ -1031,7 +1158,7 @@ def post_draft(db: Session, draft: AgentDraft, user_id: str, body: str | None = 
             action="automation.comment_posted",
             target=str(draft.meta.get("repo", ""))[:200],
             allowed=True,
-            detail={"pull_request": draft.meta.get("number"), "comment": url, "draft": draft.id},
+            detail={"pull_request": draft.meta.get("number"), "comment": url, "draft": draft.id, "risk": vetted.score},
         )
     )
     db.commit()

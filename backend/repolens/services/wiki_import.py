@@ -17,6 +17,7 @@ from ..config import get_settings
 from ..db import session_factory
 from ..models import ConfluenceConnection, Document, Repository, WikiSource
 from ..security import decrypt_secret, redact_secrets, redact_stored
+from . import hidden_text, job_queue
 from .confluence import ConfluenceClient, ConfluenceError, parse_confluence_url, slugify, storage_to_markdown
 from .connectors import ConnectorError, Ctx
 from .connectors import get as get_connector
@@ -143,6 +144,7 @@ def sync_confluence(db: Session, source: WikiSource, client: ConfluenceClient) -
         "removed": 0,
         "truncated": truncated,
         "secrets_redacted": 0,
+        "hidden_text_neutralised": 0,
     }
     now = datetime.now(UTC)
     fetched_ids = {d["page"]["id"] for d in docs}
@@ -158,6 +160,8 @@ def sync_confluence(db: Session, source: WikiSource, client: ConfluenceClient) -
         pid = item["page"]["id"]
         content, red = redact_stored(item["content"])
         stats["secrets_redacted"] += red
+        content, hid = hidden_text.for_storage(content)
+        stats["hidden_text_neutralised"] += hid
         doc_row = existing.get(pid)
         path = item["path"]
         if doc_row is None:
@@ -225,6 +229,7 @@ def client_for_org(db: Session, org_id: str) -> ConfluenceClient:
     )
 
 
+@job_queue.task("index")
 def run_source_sync(source_id: str) -> None:
     """Background job: fetch pages, store them, then index the collection (builds the knowledge graph)."""
     from .indexer import index_repository
@@ -304,12 +309,7 @@ def due_sources(db: Session, now: datetime | None = None) -> list[str]:
 
 
 def schedule_source_sync(source_id: str) -> None:
-    from ..api.repos import _pool
-
-    if get_settings().run_jobs_inline:
-        run_source_sync(source_id)
-    else:
-        _pool.submit(run_source_sync, source_id)
+    job_queue.submit(run_source_sync, source_id, key=f"wiki-sync:{source_id}")
 
 
 # ------------------------------------------------------------------------------------------------ plain URLs

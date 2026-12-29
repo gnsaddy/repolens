@@ -60,7 +60,7 @@ export default function Install() {
             <Command label="Any system" text="docker compose -f docker-compose.release.yml up -d" />
           </Step>
           <Step n={3} title="Open it and create a workspace">
-            <p>Go to <b>http://localhost:8080</b>. The first person to sign up becomes the admin. The API documents itself at http://localhost:8000/docs.</p>
+            <p>Go to <b>http://localhost:8080</b>. The first person to sign up becomes the admin.</p>
           </Step>
         </ol>
         <p>To stop it, run the command below. Your data is kept. Add <code className="font-mono">-v</code> only if you want it deleted too.</p>
@@ -83,8 +83,8 @@ export default function Install() {
       </Section>
 
       <Section id="server" title="Option 3: Kubernetes or a shared server">
-        <p>For a team, run it on a server with PostgreSQL. The repository has Kubernetes files in <code className="font-mono">deploy/k8s</code>. Create the secret from <code className="font-mono">secret.example.yaml</code>, set your host name, then apply them.</p>
-        <Command label="From a clone" text="kubectl apply -k deploy/k8s" />
+        <p>For a team, run it on a server with PostgreSQL. The repository has Kubernetes files in <code className="font-mono">deploy/k8s</code>. Set your host name, then run these. The first command creates the passwords and keys, and changes nothing that is already set.</p>
+        <Command label="From a clone" text={"deploy/k8s/create-secret.sh\nkubectl apply -k deploy/k8s"} />
         <p>These files have not yet been tried on a real cluster for this release, so expect to adjust them. The <a className={link} href={`${REPO_URL}/blob/main/docs/operations.md`} target="_blank" rel="noopener noreferrer">operations guide</a> covers HTTPS, backups, upgrades and Argo CD.</p>
       </Section>
 
@@ -99,7 +99,7 @@ export default function Install() {
 
       <Section id="shared" title="Before you share it with a team">
         <Points items={[
-          <>Out of the box it runs in development mode with nothing to configure. For anything shared, set <code className="font-mono">REPOLENS_ENV=prod</code> and the secrets listed in <a className={link} href={`${REPO_URL}/blob/main/.env.example`} target="_blank" rel="noopener noreferrer">.env.example</a>.</>,
+          <>Out of the box it runs in production mode with nothing to configure: Docker makes the sign in secret and the encryption key on first start and keeps them in the <code className="font-mono">secrets</code> volume, so back that volume up. To choose your own, set the secrets listed in <a className={link} href={`${REPO_URL}/blob/main/.env.example`} target="_blank" rel="noopener noreferrer">.env.example</a>.</>,
           <>Put HTTPS in front of it. The operations guide shows how with your own certificate, cert-manager or Caddy.</>,
           <>Read what can leave your server on the <Link className={link} to="/security#data">Security page</Link>.</>,
         ]} />

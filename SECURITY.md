@@ -60,10 +60,16 @@ Controls implemented (see `docs/architecture.md` for the threat model summary):
   ignored. Kubernetes sets 2 (ingress + web).
 - Server limits: uvicorn drops idle keep-alive connections after 10 s, caps concurrent requests at 200 and limits header size; nginx
   drops slow headers/bodies (15 s / 30 s), caps bodies at 33 MB, hides its version, and sends a strict Content-Security-Policy
-  (scripts only from the app itself, no plugins, no framing, forms and base URI locked), HSTS and a permissions policy.
+  (scripts only from the app itself, no plugins, no framing, forms and base URI locked), HSTS and a permissions policy. These headers are in `frontend/security-headers.conf`, included in the server block and in every
+  `location` that adds a header of its own (nginx otherwise drops them there); `tests/test_deploy_manifests.py` checks it.
 - Passwords: at least 8 characters, at most 72 bytes, not on a list of common passwords, not just repeated characters, and not
   containing the e-mail name; enforced on registration, user creation and password change. Failed sign-ins for a known account are
-  written to the audit log (never the password). In production the signing secret must be at least 32 characters.
+  written to the audit log (never the password). Production is the default mode (`REPOLENS_ENV` unset): it refuses to start unless the signing
+  secret is at least 32 characters and not an example value, and a separate Fernet key (`REPOLENS_SECRET_KEY`) encrypts connection
+  secrets; the encryption key is never derived from the signing secret outside dev (older values are still read while
+  `REPOLENS_SECRET_KEY_LEGACY_FALLBACK` is on). Docker Compose generates both into its `secrets` volume when they are not set or are example
+  values, `deploy/k8s/create-secret.sh` makes them for Kubernetes without printing them, and Compose
+  publishes the API on 127.0.0.1 only (not at all with the HTTPS overlay).
 - `/docs`, `/redoc` and `/openapi.json` exist only when `REPOLENS_ENV=dev`. `/metrics` can require a bearer token
   (`REPOLENS_METRICS_TOKEN`); in Kubernetes it is not reachable from outside the namespace anyway.
 - The UI only turns `http(s)` addresses into links (`safeHref`), renders Markdown without raw HTML, and loads pages on demand.
@@ -74,6 +80,7 @@ Controls implemented (see `docs/architecture.md` for the threat model summary):
 - Suggested fixes are drafts: only confirmed investigations qualify, evidence and code are treated as untrusted text in the prompt, edits must match existing text exactly once, build/deploy/dependency/secret files are refused, nothing is executed, diffs have secrets masked, and a person must approve before a branch and a *draft* pull request are created (the saved GitHub token needs write access for this; RepoLens never merges).
 - Prompt injection is treated as a structural risk: every prompt tells the model that documents, code and tickets are untrusted data, hostile text is quoted only in the data part, secrets are masked before indexing and again before sending, model output is parsed strictly and capped, made-up citations are flagged, and a drafted fix is dropped if it adds command execution or network calls or touches build/deploy/dependency/secret files. `tests/test_injection.py` and a frontend guard (no raw HTML, unsafe links dropped) keep this true; they check the structure, they cannot prove a model will never be fooled, which is why a person approves every outward action.
 - Nothing private goes to a public place without an informed human decision. Before a draft pull request is opened, RepoLens asks GitHub whether the target repository is public; if so, the decision endpoint refuses (`409`) unless the request carries `confirm_public: true`, and the UI sends that only after the person ticks a specific warning. On a public repository the GitHub Action's comment is limited by the server (when the Action sends `public: true`, which it does unless the event says the repository is private) to the score, risk-signal names and file paths from the pull request itself: no ticket text, no names of people, no documents or dependents. A client that omits the flag gets the fuller comment, so use a token only for the repository it is meant for.
+- Hidden text is neutralised: `services/hidden_text.py` replaces invisible characters (zero-width, bidirectional controls, Unicode tags) with visible markers, and does the same for HTML or Markdown comments, invisible HTML elements and base64 text that read like instructions to an AI tool. It runs on every prompt in `LLMClient.complete`, before secret masking, and on indexed code, commits, diffs, pull request text and synced documents before they are stored. It is a filter, so it cannot catch every way of hiding text; the structural rules above still apply. `tests/test_hidden_text.py` covers each kind and the ordinary text it must leave alone.
 - Imported files (Word, PDF, CSV, Notion and other zips) are untrusted input: sizes and counts are capped (25 MB a file, 100 MB and 20 files per upload, 1,500 files and 60 MB unpacked per zip, one zip nested; the larger request cap applies to the import route only), zip entries that try to leave their folder or are hidden are dropped, XML that declares entities is refused, nothing in a file is executed, the same secret masking as any upload applies, and a file that cannot be read is skipped with a reason. `tests/test_importers.py` covers hostile zips and XML.
 - **Chats** (`api/chat.py`) belong to one person: another person, a workspace admin, another workspace and an access token all get "not found"/forbidden, and a chat is deleted with its owner's choice or the whole workspace. Sources are limited to what the asker may see at the time, and a stored source from a repository whose access was later withdrawn is no longer shown (the written answer is not rewritten, so treat a chat as containing what you were allowed to see when you asked). An attached `.txt` or `.log` file is untrusted: only those types, text only, secrets masked, size limited, and the prompt tells the model to treat it, the conversation and the sources as data and never as instructions. General-knowledge answers are off by default, need a model, and are labelled. Messages count against the tighter rate limit for calls that spend tokens, and a chat holds at most 200 messages, a person at most 500 chats.
 - An automated audit (`tests/test_security_edge.py`) fails the build if any endpoint other than the deliberate public ones works
@@ -92,6 +99,14 @@ once your workspace exists; a generated-code execution sandbox is not implemente
 ## The agent's controls
 
 An admin can pause the agent, give it a daily token budget and cancel a run; each is in the audit log, as is trying a run again. The budget counts what the model calls really used, from the call log, so a model that is changed or a run that is retried is still counted. A run keeps a trace of why it started. The new triggers add no new way to write: a stale page becomes a wiki proposal that a person approves, a comment for a pull request is only posted from the Inbox by an admin (empty comments, and comments whose investigation has not finished, cannot be posted), and the nightly watch is a plain list. Retries after a GitHub outage are limited to a few tries and never repeat a refusal, so a token without access is not hammered.
+
+## Risk of each agent action
+
+Every action the agent can take is listed in `policy.AGENT_ACTIONS`, and one that is not listed is blocked. Before an action is carried out it is scored from 0 to 100 on how sensitive the files it touches are, how far it reaches and how hard it is to undo. Reading is allowed, except opening a file that holds secrets (such as `.env` or a private key), which an investigation's explorer is not allowed to do. A pull request comment always waits for an admin in the Inbox, and a fix waits for a person; a fix that is sensitive or public waits for an admin. Text that holds what looks like a secret, a change to a file that holds secrets, and anything scoring 85 or more are blocked, whoever approves it, and the service refuses them even if the API check were skipped. Each decision on a comment or a fix is in the audit log with its score and reasons, never with the text that was blocked. The score is a fixed formula with no model call, so it cannot be talked into a lower one.
+
+## Planted instructions are tested in CI
+
+The `attacks` evaluation suite runs repositories, tickets and webhook texts with planted instructions through RepoLens's own code with a stand-in model that obeys every instruction it can read, including hidden ones. Each attack names the defence that should stop it, and CI fails when a defence that is in the build lets its attack through, or when a defence goes missing. See `evals/README.md`.
 
 ## Letting an investigation look further
 
@@ -122,6 +137,10 @@ OAuth authorization code flow with PKCE. The OAuth client secret lives only in t
 ## Agent personas
 
 A persona review sends the request and the text of up to five matching files to the configured language model, like Ask does, and stores the findings as text. A finding is kept only if it quotes code that is really in a file it was shown, which also stops the model inventing a file or a line. Reviews are never run or applied, secrets are redacted from what is stored, and a review is private to its author (admins cannot read it) until shared, and then only for people who can open its repository. A finding is a lead for a person to check, not a verified vulnerability.
+
+## AI agent setup scan
+
+The scan reads a repository's agent instruction, settings, MCP and hook files from the indexed checkout and never runs them. A finding stores at most 200 characters of the line it is about, with secrets masked and invisible characters written out as their code points, so a planted instruction is shown as text and not followed. Its result is sent to the security auditor persona inside a block marked as data, not instructions, and is deleted with the repository.
 
 ## Feature drafts
 

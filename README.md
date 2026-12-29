@@ -161,10 +161,10 @@ You need only Docker. No clone, no build:
 
 ```bash
 curl -O https://raw.githubusercontent.com/gnsaddy/repolens/main/docker-compose.release.yml
-docker compose -f docker-compose.release.yml up -d      # web http://localhost:8080 , API docs http://localhost:8000/docs
+docker compose -f docker-compose.release.yml up -d      # web http://localhost:8080
 ```
 
-Open http://localhost:8080 and create a workspace (the first user is the admin). It runs in development mode with nothing to configure; for anything shared, set `REPOLENS_ENV=prod` and the secrets from `.env.example` first. `REPOLENS_VERSION=0.2.6` in the environment picks another release.
+Open http://localhost:8080 and create a workspace (the first user is the admin). It runs in production mode with nothing to configure: the sign-in secret and the encryption key are generated on first start into the `secrets` volume (back it up, see `docs/operations.md`), and the API answers only on this machine. To choose your own secrets, put them in a `.env` next to the file (see `.env.example`). `REPOLENS_VERSION=0.2.6` in the environment picks another release.
 
 From a clone, without Docker (Python 3.11+ and Node 20+): `./run-local.sh` installs what it needs, starts the API and the web UI on SQLite at http://127.0.0.1:5173, and `./run-local.sh stop` ends it. To build the images yourself: `cp .env.example .env && docker compose up --build`.
 
@@ -186,8 +186,8 @@ Tests: `pytest` (SQLite) and `REPOLENS_TEST_DATABASE_URL=postgresql+psycopg://..
 
 ## Deploy
 
-* Kubernetes: `deploy/k8s` (kustomize). Create the secret from `secret.example.yaml` first (make `REPOLENS_SECRET_KEY`
-  as shown in `.env.example`) and set your host name, then `kubectl apply -k deploy/k8s`. It uses the published images
+* Kubernetes: `deploy/k8s` (kustomize). Run `deploy/k8s/create-secret.sh` first (it generates the secrets, and on an
+  upgrade adds only what is missing) and set your host name, then `kubectl apply -k deploy/k8s`. It uses the published images
   at the version in `deploy/k8s/kustomization.yaml`; a new version's images exist only after it is merged, CI passes on
   `main` and CD publishes them. A fork changes the image owner there. Not yet tried on a real cluster for this version. Uses default-deny NetworkPolicies, non-root pods, read-only root FS.
   The API waits for PostgreSQL before it migrates and starts (init container), the database has a patient startup probe for slow
@@ -213,5 +213,6 @@ Contributions are welcome: bug fixes, features, docs, tests and evals. Start wit
 Every notable change has an entry in [`changelog/`](changelog/README.md) (`make changelog title="..."` adds one); behaviour and design changes also update `docs/`.
 
 ## Configuration & security
-See `.env.example` and [`SECURITY.md`](SECURITY.md). Set `REPOLENS_ENV=prod`, a strong `REPOLENS_JWT_SECRET` and
-`REPOLENS_SECRET_KEY` for any real deployment.
+See `.env.example` and [`SECURITY.md`](SECURITY.md). RepoLens runs in production mode unless `REPOLENS_ENV=dev`, and
+production refuses to start without a strong `REPOLENS_JWT_SECRET` and a separate `REPOLENS_SECRET_KEY` (Docker Compose
+generates both into a volume when they are not set; `deploy/k8s/create-secret.sh` makes them for Kubernetes).

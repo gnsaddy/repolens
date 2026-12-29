@@ -13,6 +13,7 @@ from ..deps import Principal, audit, current_principal
 from ..models import GithubConnection, IndexRun, OAuthFlow, PullRequest, Repository
 from ..schemas import GithubConnectionIn, OAuthPollIn, OAuthStartIn, SyncPullsIn
 from ..security import decrypt_secret, encrypt_secret, redact_secrets
+from ..services import job_queue
 from ..services.github import (
     GitHubClient,
     GitHubError,
@@ -345,6 +346,7 @@ def test_connection(p: Principal = Depends(current_principal), db: Session = Dep
     return {"ok": True, "user": me.get("login")}
 
 
+@job_queue.task("index")
 def run_sync(repo_id: str, run_id: str, gh_repo: str, limit: int, only: list[int] | None = None) -> None:
     db = session_factory()()
     try:
@@ -374,12 +376,7 @@ def schedule_sync(db: Session, repo: Repository, gh_repo: str, limit: int, only:
     run = IndexRun(repo_id=repo.id, status="running", commit_sha="pull-requests")
     db.add(run)
     db.commit()
-    if get_settings().run_jobs_inline:
-        run_sync(repo.id, run.id, gh_repo, limit, only)
-    else:
-        from .repos import _pool
-
-        _pool.submit(run_sync, repo.id, run.id, gh_repo, limit, only)
+    job_queue.submit(run_sync, repo.id, run.id, gh_repo, limit, only, key=f"pr-sync:{repo.id}")
     return run
 
 

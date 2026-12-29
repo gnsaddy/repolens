@@ -375,6 +375,7 @@ VIEWER_READS = """
     /api/repositories
     /api/repositories/branches
     /api/repositories/{repo_id}
+    /api/repositories/{repo_id}/agent-setup
     /api/repositories/{repo_id}/blame
     /api/repositories/{repo_id}/commits
     /api/repositories/{repo_id}/file

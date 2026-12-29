@@ -42,7 +42,7 @@ from .api import (
     webhooks,
     wiki,
 )
-from .config import get_settings
+from .config import get_settings, secret_problems
 from .db import create_all, get_engine
 from .middleware import EdgeGuard
 from .services.search_models import SearchModelError
@@ -203,7 +203,8 @@ async def _merge_watcher(seconds: float) -> None:
 
 
 async def _investigation_reaper(seconds: float = 60.0) -> None:
-    """Fail investigations left 'running' by a restart or a hung call, so they never spin forever."""
+    """Fail investigations left 'running' by a hung call, or queued by an older version and lost in its restart, so
+    they never spin forever. Work still in the jobs table survives a restart and is left alone."""
     from .db import session_factory
     from .services import agent_controls
     from .services import investigations as inv_svc
@@ -233,8 +234,12 @@ async def _investigation_reaper(seconds: float = 60.0) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()
-    if s.env != "dev" and (s.jwt_secret.startswith("dev-insecure") or len(s.jwt_secret) < 32):
-        raise RuntimeError("REPOLENS_JWT_SECRET must be set outside dev, and be at least 32 characters")
+    if s.env != "dev" and (problems := secret_problems(s)):
+        raise RuntimeError(
+            "RepoLens will not start in production with these settings: "
+            + "; ".join(problems)
+            + ". For a laptop, set REPOLENS_ENV=dev instead."
+        )
     if s.env == "dev":  # other environments run `alembic upgrade head` (see Dockerfile entrypoint)
         create_all()
     from .services import sysmetrics
@@ -263,9 +268,17 @@ async def lifespan(app: FastAPI):
     if s.checkout_ttl_days > 0 and s.background_loops:
         register_job("checkout-cleanup", 6 * 3600, 600)
         tasks.append(asyncio.create_task(_checkout_janitor()))
+    workers = None
+    if s.job_workers and not s.run_jobs_inline:  # background work waits in the jobs table; these threads run it
+        from .services.job_queue import Workers
+
+        workers = Workers()
+        workers.start()
     yield
     for t in tasks:
         t.cancel()
+    if workers is not None:
+        workers.stop()
 
 
 def create_app() -> FastAPI:

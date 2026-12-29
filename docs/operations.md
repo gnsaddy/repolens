@@ -9,6 +9,22 @@ and separate: **encrypted connection secrets in a restored database cannot be re
 
 ## Kubernetes
 
+### Creating the secret
+
+```bash
+deploy/k8s/create-secret.sh                    # the current kubectl context; or: create-secret.sh --context staging
+```
+
+It needs `kubectl` and `openssl`, creates the `repolens` namespace if it is missing, and makes the Secret `repolens-secrets` with a
+random sign-in secret, encryption key and database password. Run it again after an upgrade: it only fills in a sign-in secret or
+encryption key that is missing or still an example, and never changes a real value. It stops, and changes nothing, when the cluster
+cannot be reached, when the Secret is gone but the database volume is still there (restore the Secret from your copy), and when a
+Secret that needs a value is managed by another tool (Sealed Secrets, External Secrets). For your own PostgreSQL, set
+`REPOLENS_DATABASE_URL` when you run it. Then keep a copy outside the cluster:
+`kubectl -n repolens get secret repolens-secrets -o yaml > repolens-secrets.yaml` (this file holds the real values).
+
+### Backups
+
 `deploy/k8s/backup.yaml` adds a nightly `CronJob` (02:15 UTC) that writes a compressed dump (`pg_dump -Fc`) to its own volume
 `repolens-backups`, checks the file can be read back (`pg_restore --list`), and deletes dumps older than 14 days
 (`RETENTION_DAYS`). It runs with the same restricted security settings as the other pods and may only talk to PostgreSQL.
@@ -81,7 +97,7 @@ What is in the repository:
 Steps:
 
 1. **Make your configuration repository** (or fork this one). Copy `deploy/argocd/config-repo-example/kustomization.yaml` into it, then set your host name and the release (`?ref=` and the image tags). Check that it builds: `kubectl kustomize .`.
-2. **Create the secret once**, outside git: copy `deploy/k8s/secret.example.yaml`, fill it in, and `kubectl apply` it, or manage it with Sealed Secrets, External Secrets or SOPS so an encrypted form can live in git. The certificate secret (`repolens-tls`) follows the same rule, unless you use cert-manager.
+2. **Create the secret once**, outside git: run `deploy/k8s/create-secret.sh`, or manage it with Sealed Secrets, External Secrets or SOPS so an encrypted form can live in git. The certificate secret (`repolens-tls`) follows the same rule, unless you use cert-manager.
 3. **Point Argo CD at it.** Edit `deploy/argocd/application.yaml` (`repoURL`, `targetRevision`, `path`) and apply it: `kubectl apply -f deploy/argocd/application.yaml`. For a private repository, give Argo CD a read credential first.
 4. **Release by pull request.** Tag a version in this repository (the CD workflow then publishes the images), then change the `?ref=` and the image tags in your configuration repository. Argo CD shows the diff and syncs it.
 5. **Leave the push-style deploy off.** It is off by default: the CD workflow only publishes images and never needs a kubeconfig. It deploys from CI only if you set the repository variable `DEPLOY_MODE` to `kubectl` (and the `KUBECONFIG_B64` secret).
@@ -184,6 +200,15 @@ are kept until someone deletes them unless you set a period). Admins can run it 
 To delete a whole workspace (a test one, or for a deletion request): `python -m repolens.devtools.delete_workspace --email <any person
 in it>` shows what is there; add `--yes` to delete. Take a backup first. It cannot be undone.
 
+## Background work and restarts
+
+Indexing, syncs, investigations and automatic agent runs wait in the database (the `jobs` table), so a restart, a crash or
+a rolling update loses none of them: queued work runs once the API is back, and work a stopped process was holding is
+taken again after `REPOLENS_JOB_LEASE_SECONDS` (300). Several API replicas share the work safely on PostgreSQL. To look at
+it, query the table, for example `SELECT task, status, attempts, run_after, error FROM jobs ORDER BY created_at DESC`.
+A row with status `failed` says why in `error` and is removed after a week. `REPOLENS_JOB_WORKERS=false` turns the workers
+off on a process that should only serve requests; at least one process must keep them on, or nothing runs.
+
 ## Upgrading
 
 Images run `alembic upgrade head` on start, so deploying a new image migrates the database. Take a backup first
@@ -191,6 +216,31 @@ Images run `alembic upgrade head` on start, so deploying a new image migrates th
 After changing `REPOLENS_EMBEDDING_*`, run `python -m repolens.devtools.reembed` (`--dry-run` shows what it would use). It computes new vectors from the stored text and swaps them in one transaction; nothing is cloned or indexed again. A model chosen in Settings overrides these variables until an admin returns to the server default.
 
 **If you ran the reembed tool of 0.2.4 or earlier**, unchanged code chunks and older commits kept no vector (PostgreSQL) or the old model's vector (SQLite) after the re-index that followed. Running the tool once more repairs this.
+
+### Upgrading to separate secrets (production by default)
+
+From this version RepoLens starts in production mode unless `REPOLENS_ENV=dev` is set, and production refuses to start
+without a real sign-in secret (`REPOLENS_JWT_SECRET`, 32 or more random characters, not an example value) and a separate
+encryption key (`REPOLENS_SECRET_KEY`, a Fernet key). The error names what is missing and how to make it.
+
+* **Kubernetes:** run `deploy/k8s/create-secret.sh` before you apply the new version. It adds what `repolens-secrets` is missing
+  and keeps every real value (see [Creating the secret](#creating-the-secret)). Connection secrets saved while
+  `REPOLENS_SECRET_KEY` was empty were encrypted with a key
+  derived from `REPOLENS_JWT_SECRET`; they are still read (`REPOLENS_SECRET_KEY_LEGACY_FALLBACK=true`, the default) and are
+  written with the new key the next time each connection is saved.
+* **Docker Compose:** the API now runs in production and keeps its secrets in the `secrets` volume. Leave
+  `REPOLENS_JWT_SECRET` and `REPOLENS_SECRET_KEY` empty and they are generated on first start into
+  `/data/secrets/repolens.env`; set them in `.env` to choose your own (a value in `.env` wins). An `.env` copied from an older
+  `.env.example` needs no edit: its example sign-in secret is ignored and a generated one is used. `make backup` copies the
+  generated file next to the database dump (without a clone:
+  `docker compose cp api:/data/secrets/repolens.env ./repolens-secrets.env`). Everyone signs in again once, because the sign-in secret
+  changed. Connections saved under the old built-in development secret are still read while the fallback is on. The API
+  port is now published on 127.0.0.1 only; the web app on :8080 proxies `/api` for everyone else, and the HTTPS overlay does
+  not publish the API at all. The API docs (`/docs`) are only served in dev.
+* **A laptop:** `./run-local.sh` and `make dev-api` set `REPOLENS_ENV=dev` for you. Without `REPOLENS_JWT_SECRET`, dev
+  generates one into `./data/secrets.env` instead of using a known string.
+* Once every connection has been saved again or re-entered, set `REPOLENS_SECRET_KEY_LEGACY_FALLBACK=false` so that only
+  `REPOLENS_SECRET_KEY` can decrypt them.
 
 ## Versions and releases
 The app is at **v0.2.6**. The number lives in `backend/repolens/__init__.py` (`VERSION_LABEL`, with the same number as `__version__` for packaging), `frontend/src/lib/version.ts` and `frontend/package.json`; `tests/test_version.py` fails if they disagree. The image tags in `deploy/` (and the `?ref=` in the example settings repository) carry it too; `tests/test_deploy_files.py` fails if one is left behind. `GET /healthz` returns it (`{"status": "ok", "version": "v0.2.6"}`), which is the quickest way to see what a server runs. To make a version: work on a branch named after it (`0.2.6`), change the number in those places (and the changelog file, which is named after it), commit, open a pull request into `main` and merge it once CI passes; CI then runs on `main` and the CD workflow publishes the images at that version. Push a tag with the same number, for example `v0.2.6`, only when you also want to deploy to a cluster. The deploy workflow (`cd.yml`) only starts on tags shaped like `vMAJOR.MINOR.PATCH`, so a tag such as `v0.2-beta` publishes nothing.

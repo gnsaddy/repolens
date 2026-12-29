@@ -35,7 +35,8 @@ jobs:
       - name: CI must have passed for this commit
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          PASSED=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --commit "$SHA" --status success --json databaseId --jq length)
+          # The result is read from the commit's whole list of runs: GitHub's list of successful runs can leave one out for good
+          PASSED=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --commit "$SHA" --limit 100 --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
           [ "${PASSED:-0}" -gt 0 ] || { echo "CI has not passed for $SHA, so nothing is published"; exit 1; }
       - id: meta
         run: |

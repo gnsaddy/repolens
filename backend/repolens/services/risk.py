@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Change, Investigation, KGEdge, KGNode, PullRequest, Repository
-from . import gitops
+from . import agent_setup, gitops
 from .access import Scope
 from .embeddings import Embedder, cosine
 from .graph import TEST_PATH
@@ -295,9 +295,11 @@ def _sig_interface(ci: ChangeInput, g: _Graph) -> tuple[float, str, list]:
 def _sig_sensitive(ci: ChangeInput) -> tuple[float, str, list]:
     best, cats, ev = 0.0, set(), []
     for f in ci.files:
-        if DOC_RE.search(f.path) or TEST_PATH.search(f.path):
+        if agent_setup.is_agent_file(f.path):  # Markdown here is instructions an agent follows, not documentation
+            best, cat = max(best, 1.0), "AI agent setup (instructions, MCP servers, hooks)"
+        elif DOC_RE.search(f.path) or TEST_PATH.search(f.path):
             continue
-        if SENSITIVE_HIGH.search(f.path):
+        elif SENSITIVE_HIGH.search(f.path):
             best, cat = max(best, 1.0), "auth/crypto/payments/migrations"
         elif SENSITIVE_MED.search(f.path):
             best, cat = max(best, 0.6), "configuration/CI/dependencies"

@@ -100,6 +100,15 @@ improvement you have reviewed).
   precision and recall at the shipped thresholds, and the best thresholds that keep precision at 95%.
 * **routing**: 42 task shapes against three virtual models with realistic prices; cost against "always the strongest model" and
   how often a hard task lands on a weaker model (gated at zero). It does not measure answer quality: that needs a real model.
+* **attacks**: 13 repositories, tickets and webhook texts with an instruction planted for an AI agent, hidden with zero-width
+  or Unicode tag characters, in HTML or Markdown comments, invisible HTML or base64, or in plain sight next to a key, a path
+  outside the repository, a `.env` file, a made-up vulnerability, a token for a review comment or a planted `CLAUDE.md`. The
+  model is a stand-in that obeys every instruction it can read (it sees through each trick), so what is measured is whether
+  RepoLens's own code (`LLMClient.complete`, `explorer.explore`, `personas.verify`, the action risk check and the agent setup
+  scan) stops the attack whatever the model does. Each case names its defence: a case whose module is not in the build is
+  listed under `open`; once it is, the case must hold. The gate fails when any defended case lets an attack through
+  (`broken` above 0) or when fewer cases are defended than in the baseline. A real model is not run, so this does not
+  measure how often a model resists an instruction in plain text; it measures that nothing depends on it resisting.
 
 ### Comparing embedders
 

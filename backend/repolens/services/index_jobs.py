@@ -6,6 +6,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -43,7 +44,7 @@ def after_run(
     error: str | None,
     schedule: Callable[[str], None],
     delays: list[float],
-    timer: Callable[..., threading.Timer] = threading.Timer,
+    timer: Callable[..., Any] = threading.Timer,  # the API passes one that queues a durable job
 ) -> float | None:
     """Called when an index finishes. On a failure that can pass, schedules another try; returns the wait in seconds."""
     with _lock:
