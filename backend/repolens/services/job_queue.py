@@ -169,8 +169,10 @@ def run(db: Session, job: Job, worker: str) -> str:
         return "given up"
     if again:
         log.warning("running job %s (%s) again: its worker stopped before it finished", job.id, job.task)
+    args = list(job.args)
+    db.commit()  # give the connection back: a job can run for minutes and opens a session of its own
     try:
-        t.fn(*job.args)
+        t.fn(*args)
     except Exception as e:  # the task's own error handling missed it: keep it visible on the row
         log.error("background job %s (%s) failed:\n%s", job.id, job.task, redact_secrets(traceback.format_exc()))
         _finish(db, job.id, worker, "failed", redact_secrets(f"{type(e).__name__}: {e}")[:500])

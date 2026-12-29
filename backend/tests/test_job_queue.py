@@ -133,6 +133,20 @@ def test_a_job_is_never_handed_to_two_workers(queue):
     assert len(taken) == 20 and len(set(taken)) == 20
 
 
+def test_a_running_job_does_not_hold_a_database_connection_of_its_own(queue, monkeypatch):
+    job_queue.submit(remember, "repo-1")
+    held = []
+    monkeypatch.setitem(
+        job_queue._tasks,
+        f"{__name__}.remember",
+        job_queue.Task(f"{__name__}.remember", lambda *a: held.append(s.in_transaction()), "index", True),
+    )
+    with queue() as s:
+        job = job_queue.claim(s, "index", "w1", 60)
+        assert job is not None and job_queue.run(s, job, "w1") == "done"
+    assert held == [False]
+
+
 def test_waiting_work_is_not_taken_before_its_time(queue):
     job_queue.submit(remember, "later", delay=3600)
     with queue() as s:
