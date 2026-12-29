@@ -131,6 +131,18 @@ Every persona can also **describe the repository from its own point of view** in
 * **Cost:** one model call per review, with the tokens, calls and estimated cost shown. Asking again for the same thing in other words, by the same persona on the same code, shows your earlier review at no cost (with "Ask again anyway").
 * **Who can see a review:** like a feature draft, it is private to its author, admins included, until they share it with the workspace; shared reviews show who wrote them and can be deleted by their author (or an admin, once shared). Viewers can read shared reviews. A review of a repository you cannot open is not found.
 
+## AI agent setup scan
+
+Each index of a repository checks the files that tell AI coding agents what to do and what they may run: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, Cursor and Windsurf rules, Copilot instructions, the agents, commands, skills and settings under `.claude/`, `.mcp.json` and the other MCP server files, and agent hook scripts. It reports, by file and line:
+
+* **Secrets written into the file**, such as an API key in an MCP server's environment. The finding masks the value.
+* **Loose permissions:** a mode that skips every approval, rules that allow any shell command, or settings that turn on every MCP server a repository ships.
+* **Unsafe hooks and commands:** a download piped into a shell, data sent to another host, files deleted outside the project.
+* **MCP servers** reached over plain HTTP, or started from a package or image with no pinned version.
+* **Planted instructions:** text telling an agent to ignore its rules, hide what it does or send secrets somewhere, and instructions hidden with invisible characters or in an HTML comment.
+
+The result is at `GET /api/repositories/{id}/agent-setup`, at most 100 findings from up to 200 files. The security auditor persona is told what the scan found when it reviews the repository, and a change to one of these files counts as a sensitive area in the change-risk score. The scan reads files and never runs them. Findings are leads to check: a hook that downloads a script may be deliberate.
+
 ## RepoLens health: is it doing its own housekeeping?
 
 **Insights → RepoLens health** (admins). It lists each background job (daily re-index, old-record clean-up, connected sources, stuck investigations, server readings, unused clones) as *ok*, *waiting*, *late* or *failing*, with when it last ran and the last error. Beside it: how many repositories are pending, indexing, ready or in error, and what the last saved-question run found. A banner names anything that needs attention in plain words ("The retention loop is late", "1 repository failed to index"). The same facts are in `GET /api/metrics/health` and, for dashboards and alerts, at `/metrics` (see Watching RepoLens itself in `docs/architecture.md`).

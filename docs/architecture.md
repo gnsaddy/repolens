@@ -60,6 +60,9 @@ through high-weight edges (`via_graph`) → `ask` builds numbered sources, answe
 falls back to extractive passages when no model/budget is available. The RCA workflow's Cartographer step uses the
 same graph to attach documentation, tests and the PR behind a suspect commit as evidence.
 
+## Agent setup scan
+`services/agent_setup.py`. `indexer` calls `_scan_agent_setup` after the graph is built, in its own savepoint, so a failure is logged and the index still finishes. `kind_of(path)` sorts a file into instructions, settings, MCP or hook (nested paths count). `scan_files` runs the rules (AS101 secrets via `redact_stored`; AS2xx commands in hooks, settings and MCP servers; AS3xx planted or hidden instructions; AS4xx permissions in `.claude/settings*.json`; AS5xx MCP servers) and returns at most 100 `Finding`s, deduplicated and sorted by severity. `_show` masks secrets and writes invisible characters as `<U+XXXX>`. The result is one `cache_entries` row keyed `agent-setup:{repo_id}` (task `agent_setup_scan`, no expiry, so no migration), read by `GET /api/repositories/{id}/agent-setup`, added by `prompt_block` to the security auditor's prompt as data, and removed by `forget` when the repository is deleted. `risk._sig_sensitive` scores an agent setup file as fully sensitive before the documentation-file skip, so a change to `CLAUDE.md` is not discounted as docs.
+
 ## Change-risk scoring (Oracle)
 `services/risk.py`: R = 100 · Σ wᵢsᵢ over size 0.15, dependency centrality 0.20, public interfaces 0.10, historical defects
 0.20, test gap 0.15, sensitive paths 0.10, similar past changes 0.10 (each sᵢ ∈ [0,1]). Hunks from `git diff -U0` map a
