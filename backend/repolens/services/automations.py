@@ -930,13 +930,15 @@ def finding_index(rows: list[PersonaRun]) -> dict[str, dict]:
 
 
 def previous_review(db: Session, run: AgentRun, repo_id: str, number: int, head: str) -> AgentDraft | None:
-    """The newest review comment of the same pull request at another commit, waiting, posted or archived alike."""
+    """The newest review comment that was posted on the same pull request at another commit. A draft that is waiting or
+    was archived does not count: people on the pull request never saw it, so its findings must be told in full."""
     for d in db.scalars(
         select(AgentDraft)
         .where(
             AgentDraft.org_id == run.org_id,
             AgentDraft.repo_id == repo_id,
             AgentDraft.kind == "pr_comment",
+            AgentDraft.status == "posted",
             AgentDraft.run_id != run.id,
         )
         .order_by(AgentDraft.created_at.desc())
@@ -1065,7 +1067,10 @@ def draft_review(
         return
     drop_waiting_comments(db, run.id)
     prev = previous_review(db, run, repo.id, number, head)
-    previous = {"head": prev.meta.get("head", ""), "findings": prev.meta["findings"]} if prev is not None else None
+    previous = None
+    if prev is not None:  # a finding the admin cut from the comment before posting it was not seen either
+        seen = {fid: f for fid, f in prev.meta["findings"].items() if f"`{fid}`" in prev.body}
+        previous = {"head": prev.meta.get("head", ""), "findings": seen}
     index = finding_index(rows)
     changes = None
     if previous is not None:

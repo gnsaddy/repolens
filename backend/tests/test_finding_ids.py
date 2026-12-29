@@ -5,7 +5,7 @@ import copy
 from repolens.models import AgentDraft, PersonaRun
 from repolens.services import automations as svc
 from repolens.services.personas import finding_id, name_findings
-from tests.test_automations import ci, inbox, index_it, turn_on_pr  # noqa: F401  (fixtures and helpers)
+from tests.test_automations import ci, index_it, turn_on_pr  # noqa: F401  (fixtures and helpers)
 from tests.test_personas import SECURITY, model  # noqa: F401
 
 SQL = SECURITY["findings"][0]
@@ -40,6 +40,11 @@ def push(ci, session, sha, findings, model):  # noqa: F811
     return session.query(AgentDraft).order_by(AgentDraft.created_at.desc()).first()
 
 
+def post(client, auth, draft, **body):
+    r = client.post(f"/api/automations/inbox/{draft.id}/approve", headers=auth, json=body)
+    assert r.status_code == 200, r.text
+
+
 def test_a_new_push_shows_what_is_new_still_open_and_fixed(client, auth, ci, session, model):  # noqa: F811
     index_it(session, ci["repo"]["id"])
     turn_on_pr(client, auth, daily_limit=50, re_review=True)
@@ -48,6 +53,8 @@ def test_a_new_push_shows_what_is_new_still_open_and_fixed(client, auth, ci, ses
     sql_ids = {f["id"] for r in session.query(PersonaRun).all() for f in r.findings}
     assert len(sql_ids) == 2  # one per reviewer: the id includes who found it
     assert all(i in first.body for i in sql_ids)
+
+    post(client, auth, first)
 
     # The SQL finding comes back with other words; the discount finding is new.
     reworded = {**SQL, "title": "Query built from user input", "explanation": "Same problem, said another way."}
@@ -59,13 +66,29 @@ def test_a_new_push_shows_what_is_new_still_open_and_fixed(client, auth, ci, ses
     assert second.meta["since"] == "abc123def4567890"
     assert second.meta["changes"] == {"new": 2, "still_open": 2, "gone": 0}
 
+    post(client, auth, second)
+
     # The SQL finding is gone and the file was read again: it is listed as fixed.
     third = push(ci, session, "3" * 16, [DISCOUNT], model)
     assert "#### Fixed since `2222222`" in third.body
     fixed = third.body.split("#### Fixed since")[1]
     assert "Query built from user input" in fixed and all(i in fixed for i in sql_ids)
     assert third.meta["changes"] == {"new": 0, "still_open": 2, "gone": 2}
-    assert len(inbox(client, auth)) == 3  # each push leaves its own draft
+    assert session.query(AgentDraft).count() == 3  # each push leaves its own draft
+
+
+def test_a_finding_that_was_never_posted_is_told_in_full_again(client, auth, ci, session, model):  # noqa: F811
+    index_it(session, ci["repo"]["id"])
+    turn_on_pr(client, auth, daily_limit=50, re_review=True)
+    first = push(ci, session, None, [SQL], model)
+    second = push(ci, session, "2" * 16, [SQL], model)  # the first draft is still waiting in the inbox
+    assert "Still open" not in second.body and "Compared with" not in second.body
+    assert SQL["explanation"] in second.body and "changes" not in second.meta
+
+    post(client, auth, first, body="Only this remark, the findings were cut.")
+    third = push(ci, session, "3" * 16, [SQL], model)
+    assert "Still open" not in third.body and SQL["explanation"] in third.body
+    assert third.meta["changes"] == {"new": 2, "still_open": 0, "gone": 0}
 
 
 def test_a_finding_in_a_file_that_was_not_read_is_not_called_fixed():
